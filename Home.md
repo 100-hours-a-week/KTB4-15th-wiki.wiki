@@ -59,6 +59,7 @@
 | Frontend | Ex) React, TypeScript |
 | Backend | Ex) Spring Boot |
 | DevOps | Ex) GitHub Actions, Docker, Nginx, AWS |
+| AI | Ex) Fast API |
 
 <br>
 
