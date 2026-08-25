@@ -46,12 +46,12 @@
 
 | 이름 | 역할 | 주요 업무 |
 |------------------|------|------------|
-| vinny.ahn | 프론트엔드 | - |
-| soo.lee | 백엔드 | - |
+| vinny.ahn | FE/BE | - |
+| soo.lee | FE/BE | - |
 | reeve.joo | 클라우드 | - |
 | smolder.ji | 클라우드 | - |
-| tom.kim | AI | - |
-| haein.lee | AI | - |
+| tom.kim | AI - 자연어 처리 | - |
+| haein.lee | AI - 이미지 처리 | - |
 
 <br>
 
