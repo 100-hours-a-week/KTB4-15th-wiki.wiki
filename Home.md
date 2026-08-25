@@ -50,8 +50,8 @@
 | soo.lee | FE/BE | - |
 | reeve.joo | 클라우드 | - |
 | smolder.ji | 클라우드 | - |
-| tom.kim | AI - 자연어 처리 | - |
-| haein.lee | AI - 이미지 처리 | - |
+| tom.kim | AI | - |
+| haein.lee | AI | - |
 
 <br>
 
