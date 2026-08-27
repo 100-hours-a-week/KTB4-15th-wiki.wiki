@@ -47,7 +47,6 @@ MVP 개발을 시작하기 위한 API, ERD, 서버 구조, FE/BE/AI 연동 방�
 | BE 프로젝트 환경 세팅 | 2026년 9월 8일 → 2026년 9월 10일 | soo.lee |
 | AI 기능 입출력 및 API 연동 구조 설계 | 2026년 9월 1일 → 2026년 9월 5일 | tom.kim, haein.lee |
 | 상품 검색 API 및 추천 데이터 구조 검토 | 2026년 9월 4일 → 2026년 9월 9일 | soo.lee, tom.kim, haein.lee |
-| 디스콰이엇 홍보 내용 초안 작성 | 2026년 9월 9일 → 2026년 9월 10일 | vinny.ahn, soo.lee, reeve.joo, smolder.ji, tom.kim, haein.lee |
 | Sprint 2 리뷰 및 회고 | 2026년 9월 10일 | vinny.ahn, soo.lee, reeve.joo, smolder.ji, tom.kim, haein.lee |
 
 ## Sprint 3 — V1 MVP 핵심 기능 개발
@@ -88,7 +87,6 @@ V1 MVP 기능을 점검하고 1차 배포, 시연 영상, 부하테스트, 출�
 | 이름 | 기간 | 담당자 |
 | --- | --- | --- |
 | V1 배포 QA 진행 | 2026년 9월 28일 → 2026년 9월 30일 | vinny.ahn, soo.lee, reeve.joo, smolder.ji, tom.kim, haein.lee |
-| 발견 오류 수정 | 2026년 9월 29일 → 2026년 10월 1일 | vinny.ahn, soo.lee, tom.kim, haein.lee |
 | 운영 배포 환경 점검 | 2026년 9월 30일 → 2026년 10월 1일 | reeve.joo, smolder.ji |
 | 부하테스트 진행 및 결과 정리 | 2026년 9월 30일 → 2026년 10월 1일 | reeve.joo, smolder.ji |
 | MVP 시연 녹화 및 Wiki 업로드 | 2026년 10월 2일 | vinny.ahn, soo.lee |
@@ -100,7 +98,7 @@ V1 MVP 기능을 점검하고 1차 배포, 시연 영상, 부하테스트, 출�
 
 ### 목표
 
-V1 오류를 수정하고 OAuth 로그인, AI 가상 피팅, 찜 상품 가격 하락 알림 기능을 개발한다.
+AI 가상 피팅, 찜 상품 가격 하락 알림 기능을 개발한다.
 
 ### 기간
 
@@ -108,8 +106,6 @@ V1 오류를 수정하고 OAuth 로그인, AI 가상 피팅, 찜 상품 가격 �
 
 | 이름 | 기간 | 담당자 |
 | --- | --- | --- |
-| V1 오류 수정 및 기능 고도화 | 2026년 10월 5일 → 2026년 10월 8일 | vinny.ahn, soo.lee, reeve.joo, smolder.ji, tom.kim, haein.lee |
-| OAuth 로그인 추가 | 2026년 10월 5일 → 2026년 10월 10일 | vinny.ahn, soo.lee |
 | AI 가상 피팅 모델 및 API 개발 | 2026년 10월 5일 → 2026년 10월 14일 | tom.kim, haein.lee |
 | 전신 사진 업로드 및 검증 기능 개발 | 2026년 10월 7일 → 2026년 10월 13일 | vinny.ahn, soo.lee, tom.kim, haein.lee |
 | 가상 피팅 상품 선택 화면 개발 | 2026년 10월 7일 → 2026년 10월 14일 | vinny.ahn, soo.lee |
@@ -144,7 +140,7 @@ V2 기능을 점검하고 2차 배포 및 업데이트 홍보를 완료한다.
 
 ### 목표
 
-대화 내 검색, 성능 개선, 상품 태그 OCR 가능성 검토 등 최종 고도화 기능을 개발한다.
+대화 내 검색, 성능 개선 등 최종 고도화 기능을 개발한다.
 
 ### 기간
 
@@ -156,7 +152,6 @@ V2 기능을 점검하고 2차 배포 및 업데이트 홍보를 완료한다.
 | 추천 대화 및 상품 검색 인덱싱 구조 개발 | 2026년 10월 28일 → 2026년 11월 3일 | soo.lee |
 | 유저 증가 대비 성능 개선 | 2026년 10월 26일 → 2026년 11월 5일 | reeve.joo, smolder.ji, soo.lee |
 | 추천 품질 및 에이전트 응답 고도화 | 2026년 10월 26일 → 2026년 11월 5일 | tom.kim, haein.lee |
-| 상품 태그 OCR 가능성 검토 | 2026년 10월 28일 → 2026년 11월 4일 | tom.kim, haein.lee |
 | 마이페이지·찜·알림 UX 고도화 | 2026년 11월 2일 → 2026년 11월 5일 | vinny.ahn, soo.lee |
 | V3 개발 서버 및 운영 환경 반영 | 2026년 11월 3일 → 2026년 11월 6일 | reeve.joo, smolder.ji |
 | Sprint 7 리뷰 및 회고 | 2026년 11월 6일 | vinny.ahn, soo.lee, reeve.joo, smolder.ji, tom.kim, haein.lee |
