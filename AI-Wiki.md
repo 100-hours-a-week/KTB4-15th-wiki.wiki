@@ -1,6 +1,7 @@
 # AI Wiki
 
 [서비스 바로가기](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki)
+
 [AI Repository](url)
 
 ## 목차
