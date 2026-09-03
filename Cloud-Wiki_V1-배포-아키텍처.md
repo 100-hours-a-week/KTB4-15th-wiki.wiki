@@ -805,3 +805,5 @@ DB를 RDS로 씀
 <li>컨테이너별 리소스 상한 설계 → 실측 이후 정할 예정</li>
 <li>모니터링 수준이 약함 → 로그만 확보하는 정도</li>
 </ol></body></html>
+
+# 6. Docker-compose.yml
