@@ -807,3 +807,88 @@ DB를 RDS로 씀
 </ol></body></html>
 
 # 6. Docker-compose.yml
+
+```yaml
+networks:
+  app-network:
+    driver: bridge
+
+
+services:
+  be:
+    image: ${ECR_REGISTRY}/lookddak-be:${IMAGE_TAG}
+    container_name: lookddak-be
+    restart: always
+    ports:
+      - "80:8080"
+    networks:
+      - app-network
+    depends_on:
+      - ai
+      # AI 컨테이너가 먼저 뜨도록 시작 순서만 보장. health 조건부 의존은 걸지 않음
+      # → BE 헬스체크가 AI 상태까지 떠안으면, AI가 잠깐 재시작할 때마다
+      #    BE까지 불필요하게 unhealthy 판정되는 문제가 생기기 때문.
+    env_file:
+      - .env.be
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+      # JVM 클래스 로딩·컨텍스트 초기화가 15~30초 이상 걸릴 수 있어 넉넉히 잡음
+      
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ap-northeast-2
+        awslogs-group: /lookddak/be
+        awslogs-stream-prefix: be
+        awslogs-create-group: "true"
+
+    stop_grace_period: 30s # CI/CD 후 배포 방식 변경될 가능성 있음
+    
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+          # 실측 전 느슨한 안전장치용 상한. Spring Boot(JVM) 추정 사용량
+          # (~700MB~1.2GB)에 여유를 얹은 값으로, 이 컨테이너 하나가
+          # t3.medium(4GB) 메모리를 전부 잡아먹는 것만 방지하는 목적
+
+  ai:
+    image: ${ECR_REGISTRY}/lookddak-ai:${IMAGE_TAG}
+    container_name: lookddak-ai
+    restart: always
+    expose:
+      - "8000"
+    networks:
+      - app-network
+    env_file:
+      - .env.ai
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      # Python/uvicorn은 JVM보다 기동이 훨씬 빠르므로 BE와 다른 값을 사용
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ap-northeast-2
+        awslogs-group: /lookddak/ai
+        awslogs-stream-prefix: ai
+        awslogs-create-group: "true"
+    stop_grace_period: 15s
+
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          # 위와 같은 목적의 느슨한 안전장치. FastAPI 추정 사용량
+          # (~300~500MB)에 여유를 얹은 값이며, 정밀 값은 실측 후 재조정 예정.
+
+```
