@@ -202,6 +202,9 @@
 
 # 2. 아키텍처 설계
 
+<img width="647" height="579" alt="Image" src="https://github.com/user-attachments/assets/908db132-4d14-4745-8dfc-6211b9b2df21" />
+
+
 <details>
 <summary><h3>2-1.</h3> <h3> On-premise VS CSP </h3></summary><br>
 
@@ -298,11 +301,8 @@ Public Subnet과 Private Subnet의 차이
 
 </details>
 
-## 1. 아키텍처 설계
- 
-- BE/AI 컨테이너화 해서 EC2로 public subnet에 배포 확정
-
-<img width="647" height="579" alt="Image" src="https://github.com/user-attachments/assets/908db132-4d14-4745-8dfc-6211b9b2df21" />
+<details>
+<summary><h3>2-5.</h3> <h3> FE 배포 </h3></summary><br>
 
 
 ### 1-1. FE
@@ -377,7 +377,11 @@ https://blog.blazingcdn.com/en-us/what-is-the-price-per-tb-of-aws-cloudfront-cdn
  
 1. 금액적인 부분에서 정액제가 아닌 On-demand 형식의 요금제를 선택한다면 v1 수준에서의 트래픽에서 크게 과금될 가능성 없어보임
 2. EC2 한 대로 배포한다고 가정했을 때, 배포 통일성을 따진다면 FE도 한 EC2에 있는게 더 배포상 편리할 수 있지만, EC2 금액을 아끼려고 한다면 FE는 분리시켜 EC2 스펙을 더 작게 잡도록 한다.
-### 1-2. BE/AI 컨테이너
+
+</details>
+
+<details>
+<summary><h3>2-6.</h3> <h3> BE/AI EC2 </h3></summary><br>
  
 - public subnet 위치
 - EC2 1대 — FinOps 우선 고려, 현재 트래픽(피크 RPS 3.92, QPS 9.5) 감당하기에도 1대로 충분할 것으로 판단
@@ -411,7 +415,11 @@ https://blog.blazingcdn.com/en-us/what-is-the-price-per-tb-of-aws-cloudfront-cdn
   - Spring Boot의 JVM이 어느정도 일지 정확히 모르는상황 → t3.small은 계산시 메모리가 조금 타이트하다는 상황
   - t3.small을 통해 비용을 아끼는걸 위해 EC2 장애 확률을 조금이라도 가지고 있는건 리스키하다고 생각
   → 이부분은 안정적인 서빙을 위해 t3.medium 유지
-### 1-3. 이미지 서빙
+
+</details>
+
+<details>
+<summary><h3>2-7.</h3> <h3> 이미지 서빙 </h3></summary><br>
  
 *우리 서비스는 이미지가 많이 저장되는 구조
  
@@ -428,7 +436,11 @@ https://blog.blazingcdn.com/en-us/what-is-the-price-per-tb-of-aws-cloudfront-cdn
    → 기각
 3. 저장 용량 관리
    - EBS는 크기를 미리 정하고 필요 시 늘리는 구조 → 지금의 트래픽에서 어느정도의 이미지가 필요할 지 모르는 상황에서 제약이 있음
-### 1-4. DB
+
+</details>
+
+<details>
+<summary><h3>2-8.</h3> <h3> DB 분리 </h3></summary><br>
  
 - 전신사진 등 민감정보 보호(법적 근거, 이미 확인함)
 - DB는 데이터가 날아가면 안됨 → 우리 서비스는 개인정보가 중요하고, 빠른 배포를 통해 애자일하게 유저 데이터를 수집해야 하는 상황에서 데이터 손실은 현재 상황에서 너무 리스크가 큼
@@ -517,7 +529,11 @@ https://aws.amazon.com/ko/rds/pricing/
 - v1 단계 → `db.t3.micro`는 RDS에서 MySQL/PostgreSQL 모두 공식 지원 및 `2 vCPU`, `1 GiB RAM` 구성. 현재 트래픽에 충분할 것으로 판단(Single-AZ)
   - 월 비용 $20 추정
   - https://aws.amazon.com/ko/rds/pricing/
-### 1-5. Route53 & HTTPS 처리
+
+</details>
+
+<details>
+<summary><h3>2-9.</h3> <h3> Route53 도입 </h3></summary><br>
  
 - Cloudflare → Route53 + CloudFront + AWS WAF + AWS Shield의 조합
   - CDN 포함
@@ -532,7 +548,11 @@ https://aws.amazon.com/ko/rds/pricing/
 2. CDN ↔ EC2
    - HTTP Only — EC2가 public에 위치하므로, 민감정보가 그대로 이동하는 보안상 약점이 될 수 있음
    - HTTPS Only — EC2에 인증서 필요 → Nginx를 사용하지 않는다면, BE/AI가 각각 TLS 인증서 설정이 필요
-### 1-6. 보안 그룹
+
+</details>
+
+<details>
+<summary><h3>2-10.</h3> <h3> 보안 그룹 </h3></summary><br>
  
 #### app-sg (EC2 — BE+AI, Public Subnet)
  
@@ -567,8 +587,10 @@ https://aws.amazon.com/ko/rds/pricing/
   - v1 기준 트래픽이 많지 않으므로
   - **트래픽이 적은 시간대에 배포하는 전략**
 
+</details>
 
-<h2>2. Docker compose 운영 전략 및 컨테이너 구성 명세</h2>
+# 3. Docker compose 운영 전략 및 컨테이너 구성 명세
+
 <p><strong>Docker volume - 미사용</strong></p>
 <ul>
 <li>전신사진·상품이미지·VTON 결과 → <strong>S3</strong></li>
@@ -619,8 +641,12 @@ https://aws.amazon.com/ko/rds/pricing/
 <p>https://aws.amazon.com/ko/cloudwatch/pricing/</p>
 </li>
 </ol>
-<h2>3. 이미지 빌드 및 저장 전략</h2>
-<h3>3-1. 이미지 registry</h3>
+
+# 4. 이미지 빌드 및 저장 전략
+
+<details>
+<summary><h3>4-1.</h3> <h3> Registry </h3></summary><br>
+
 <h4>1. Docker hub</h4>
 <ul>
 <li>장점 — 설정 난이도 X, 통용되서 사용되는 Registry</li>
@@ -681,7 +707,11 @@ DB를 RDS로 씀
 <li>장점 — 외부 의존성/속도 제한 없음, 통제권을 가짐</li>
 <li>단점 — 관리 포인트 추가(초기 스타트업 가정 시 굳이 늘릴 필요X)</li>
 </ul>
-<h3>3-2. 빌드 전략</h3>
+
+</details>
+
+<details>
+<summary><h3>4-2.</h3> <h3> 이미지 빌드 전략 </h3></summary><br>
 <ul>
 <li>
 <p>tag — latest 배제, Git SHA로 관리(애자일한 배포시 이미지 저장이 많아질 가능성 대비해 롤백 용이성을 위함)</p>
@@ -710,7 +740,11 @@ DB를 RDS로 씀
 </ul>
 </li>
 </ul>
-<h3>3-3. Secret 및 환경변수 관리</h3>
+
+</details>
+
+<details>
+<summary><h3>4-3.</h3> <h3> Secret 관리 및 환경변수 관리 </h3></summary><br>
 <p>시크릿 값 ex.</p>
 <ul>
 <li>RDS 접속 정보(호스트, 포트, 사용자, 비밀번호, DB명)</li>
@@ -743,7 +777,10 @@ DB를 RDS로 씀
 <p>https://docs.aws.amazon.com/systems-manager/latest/userguide/secure-string-parameter-kms-encryption.html</p>
 </li>
 </ol>
-<h2>4. 현재 구조의 장점과 한계</h2>
+</details>
+
+# 5. 현재 구조의 장점과 한계
+
 <h3>장점</h3>
 <ol>
 <li>개인 정보 보호 여러 층에서 구조화
