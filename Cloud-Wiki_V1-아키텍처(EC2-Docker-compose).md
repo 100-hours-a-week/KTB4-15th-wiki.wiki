@@ -1,0 +1,506 @@
+
+<html><head></head><body><h1>LookDDak V1 인프라 설계 문서</h1>
+<h2>기획 변경 사항</h2>
+<ol>
+<li>
+<p>페르소나가 패션에 관심이 조금 더 있는데, <strong>시간 쓰기 싫어하는 사람으로 변경</strong></p>
+<p>→ 찜 목록에 기반한 추천 기능 추가</p>
+<p>→ 기능 자체가 패션에 아예 관심이 없는 타깃층보다는 패션에 어느정도 관심이 있는 유저에 더 적합한 방향으로 바뀌었다고 판단</p>
+</li>
+<li>
+<p>앱에 머무르는 시간 조금 더 늘어날거라고 예상 → 필터링 UI도 없어지고 오직 채팅 기반으로만 이루어지므로 채팅 횟수도 늘어남 → <strong>세션 유지 시간 증가</strong></p>
+<ul>
+<li>조건을 정해두고 부족한 조건을 필터링해서 물어보는게 아닌, 상황만 입력되어도 바로 검색 가능하게 하는 식</li>
+</ul>
+</li>
+<li>
+<p>찜 목록 기반 추천 기능이 추가 → 다만 찜 목록이 어느정도 쌓여야(10개) 유의미하게 사용자의 앱 체류 시간이나 요청 횟수가 늘어날 것 같음</p>
+</li>
+<li>
+<p>피팅 전환율 미미하게 증가 — 기존 패션에 거의 관심이 없는 페르소나에서, 어느 정도 관심은 있지만, 시간을 쓰기 싫어하는 페르소나로 변경</p>
+</li>
+</ol>
+<p>위 사항을 기반으로 RPS 계산 재시행. 바뀐 변수는 다음과 같음.</p>
+<ul>
+<li>사용자의 세션 길이 1.5배 증가</li>
+<li>가상 피팅을 사용하는 시간 1.5배 증가</li>
+</ul>
+<p><strong>결과</strong></p>
+<ul>
+<li>기존 peak 시 RPS 2.66 → 3.92</li>
+<li>기존 peak 시 QPS 6.37 → 9.55</li>
+</ul>
+<p>큰 변화는 없다고 판단. 기존 아키텍처 설계 방향 유지.</p>
+<hr>
+
+## 1. 아키텍처 설계
+ 
+- BE/AI 컨테이너화 해서 EC2로 public subnet에 배포 확정
+
+<img width="647" height="579" alt="Image" src="https://github.com/user-attachments/assets/908db132-4d14-4745-8dfc-6211b9b2df21" />
+
+
+### 1-1. FE
+ 
+- github pages 후보 제외
+- **SSR 필요X → CSR 정적 배포(정적 서빙)**
+- react + Node.js 사용
+#### 1. Vercel
+ 
+**장점**
+ 
+- 설정 용이, 속도 빠름 → React, Vue, Next.js 등과 같은 대표적인 FE 프레임워크와 호환됨. github push시 자동 배포
+- 하이브리드 & SSR 방식 둘 다 지원
+**단점**
+ 
+- 별도 청구, 트래픽 증가 시 과금 구조 예측이 어려운 구조
+*Vercel의 과금 구조
+ 
+1. hobby plan(무료 플랜) → 개인, 비상업적 용도
+2. Pro($20/월) → 1TB 데이터 전송 + Edge 요청 1,000만 건, 크레딧과 별도로 무료
+   - V1(peak 시 RPS 4 정도) → v1에서는 초과 요금 거의 발생하지 않을 듯
+   - 금액 임계값 설정 가능 → 알림 오게 설정 가능
+3. Enterprise($100/월) — 대규모 기업용
+   https://vercel.com/docs/plans
+   https://www.fencode.dev/en/blog/vercel-free-vs-pro-2026-official-limits-pricing
+- 다만, vercel의 장점(설정 용이 및 SSR 지원)이 지금 우리 서비스에 크게 필요하지는 않고, 이러한 장점보다 단점이 더 드러날 것이라고 판단
+- 비용 구조상 최소 월 20달러 지출은 고정인데, CDN+S3(사실상 0원)에 비해 20달러의 금액을 지불할 정도로 장점이 더 크지 않다고 생각함
+#### 2. Nginx 서빙
+ 
+**장점**
+ 
+- 배포 파이프라인 통일 → Docker compose로 하나의 EC2에 배포하기 편함
+- CORS 설정 신경쓸 필요 X → FE/BE 다른 출처가 아니므로 CORS 설정 필요X — 설정 자체가 그렇게 큰 문제는 아님. 어려운 이유는 아닐듯
+- 관리 포인트 줄어듬
+**단점**
+ 
+- EC2 1대 가정 → BE/AI 컨테이너화는 확정인데, 금액을 아끼기 위해서 굳이 FE 서빙을 위한 메모리까지 고려할 필요 있을 지
+- 확장 구조를 고려했을 때도(지금 고려하는게 맞을지..), Nginx가 EC2 안에서 서빙된다면, 추후 부하가 커지는 상황에서 FE/BE 분리가 확장성에도 좋음
+#### 3. CDN + S3
+ 
+**장점**
+ 
+- CDN+S3를 쓰면 EC2는 순수하게 BE/AI 처리량만 고려해서 스펙을 더 작게, 더 싸게 잡을 여지가 생김 → 원본 서버 부하 감소
+- 앞서 언급한 확장성 — FE/BE 분리
+- 보안 강화 → WAF와 같은 AWS 보안 서비스와 연동 및 HTTPS 지원
+- 비용 효율성
+  - S3 스탠다드 스토리지(서울 리전) 요금은 **GB당 월 $0.025 수준**
+    https://aws.amazon.com/ko/s3/pricing/
+    | 이미지 수 | 평균 1MB 가정 시 용량 | 월 저장 비용 |
+    | --- | --- | --- |
+    | 1,000장 | 1GB | 약 $0.023 (약 32원) |
+    | 10,000장 | 10GB | 약 $0.23 (약 320원) |
+    | 100,000장 | 100GB | 약 $2.3 (약 3,200원) |
+  - CDN 요금 → 2026 하반기에 정액 요금제 추가(On-demand/정액제 방식)
+    - 데이터 전송 비용 → 서울 리전 기준 약 $0.12/GB
+    - CDN으로 들어오는 요청 → 서울 리전 기준 100만건당 $0.9
+    ⇒ v1 기준 트래픽에서 영향X
+    https://aws.amazon.com/ko/cloudfront/pricing/
+    https://brunch.co.kr/@mentorsapiens/131
+  - S3 → CDN 무료
+**단점**
+ 
+- 초과 과금 위험 → 트래픽 폭증 시(DDoS 공격 등) 으로 급격히 늘어날 수 있음
+- 최신화 지연 — 원본 서버(Origin Server)의 데이터가 수정되었음에도 CDN 엣지 서버(Edge Server)에 기존 캐시가 남아 있어 사용자가 오래된(Stale) 콘텐츠를 보게 될 수 있음
+https://blog.blazingcdn.com/en-us/what-is-the-price-per-tb-of-aws-cloudfront-cdn
+ 
+**현재 우리 서비스에서 고려하고 있는 것은**
+ 
+- 빠른 배포를 통한 유저 모으기 → 유저 데이터 수집
+- 초기 스타트업으로 인한 금액 절약
+두 가지 조건에 제일 부합하는건 CDN+S3라고 생각.
+ 
+1. 금액적인 부분에서 정액제가 아닌 On-demand 형식의 요금제를 선택한다면 v1 수준에서의 트래픽에서 크게 과금될 가능성 없어보임
+2. EC2 한 대로 배포한다고 가정했을 때, 배포 통일성을 따진다면 FE도 한 EC2에 있는게 더 배포상 편리할 수 있지만, EC2 금액을 아끼려고 한다면 FE는 분리시켜 EC2 스펙을 더 작게 잡도록 한다.
+### 1-2. BE/AI 컨테이너
+ 
+- public subnet 위치
+- EC2 1대 — FinOps 우선 고려, 현재 트래픽(피크 RPS 3.92, QPS 9.5) 감당하기에도 1대로 충분할 것으로 판단
+  - AI 처리(LLM 호출, VTON 요청)를 비동기(async)로 구현이 맞는지? — CPU 부하 분산
+- EC2 노출 port는 BE 컨테이너로 제한 → AI쪽이 외부에 열려있을 이유 X
+  - 모든 인바운드 트래픽은 BE 서버를 거친다.
+#### Nginx 여부
+ 
+지금 상황에 필요 없을거라는 판단
+ 
+- 경로 라우팅을 한다고 해도(BE/AI) CDN이 가능
+- TLS 처리 → CDN에서 가능 — CDN ↔ EC2는? HTTPS로 처리해도 괜찮을지
+- 로드밸런싱도 지금 필요X
+- 느린 연결 버퍼링 처리 → v1에서 가정한 트래픽은 병목이 될 가능성 X → 충분히 Spring Boot로 처리 가능
+→ 다만 보안 및 연결 관리 디테일을 Spring Boot(BE)/FastAPI(AI) 쪽에서 직접 신경 써야 하긴 함
+ 
+#### Docker 도입의 근거
+ 
+- 도커와 견줄만한 다른 후보군은 좀 애매 → podman
+- docker-compose 사용을 통한 빠른 배포를 위해 관리지점 통일
+- AWS 생태계와 밀접하게 연관 → 문서들도 다 도커기준으로 적혀있음
+#### EC2 spec — t3.medium
+ 
+- 현재 초기 스타트업에서 유저 데이터를 많이 빠르게 모으려는 상황 → 금액을 아끼는 것도 중요하지만, 안정적인 서빙으로 꾸준히 배포되어야 함
+  | 항목 | 예상 메모리 |
+  | --- | --- |
+  | OS(Amazon Linux) + Docker 데몬 | ~300~400MB |
+  | Spring Boot(JVM) — 힙+메타스페이스+스레드스택+코드캐시 | ~700MB~1.2GB |
+  | FastAPI(Python/uvicorn) | ~300~500MB |
+  | **합계(휴지 상태 기준)** | **약 1.3~2.1GB** |
+  - Spring Boot의 JVM이 어느정도 일지 정확히 모르는상황 → t3.small은 계산시 메모리가 조금 타이트하다는 상황
+  - t3.small을 통해 비용을 아끼는걸 위해 EC2 장애 확률을 조금이라도 가지고 있는건 리스키하다고 생각
+  → 이부분은 안정적인 서빙을 위해 t3.medium 유지
+### 1-3. 이미지 서빙
+ 
+*우리 서비스는 이미지가 많이 저장되는 구조
+ 
+1. 이미지를 인스턴스 안에 넣으면, 현재 비용을 절약하려는 상황에서 disk(EBS) 용량 비용 문제 가능성
+   |  | 요금(월, GB당) |
+   | --- | --- |
+   | EBS gp3 | 약 $0.08 |
+   | S3 스탠다드 | 약 $0.023~0.025 |
+   https://aws.amazon.com/ko/ebs/pricing/
+   https://aws.amazon.com/ko/s3/pricing/
+   → 3배 이상 비쌈
+2. 무중단 배포 시행 → 인스턴스 교체 과정에서 blue-green을 가정한다면 컨테이너 단위 교체 과정에서 도커 컨테이너 안의 데이터 유실될 가능성?
+   → 이건 도커 볼륨으로 해결 가능한 논리라고 생각
+   → 기각
+3. 저장 용량 관리
+   - EBS는 크기를 미리 정하고 필요 시 늘리는 구조 → 지금의 트래픽에서 어느정도의 이미지가 필요할 지 모르는 상황에서 제약이 있음
+### 1-4. DB
+ 
+- 전신사진 등 민감정보 보호(법적 근거, 이미 확인함)
+- DB는 데이터가 날아가면 안됨 → 우리 서비스는 개인정보가 중요하고, 빠른 배포를 통해 애자일하게 유저 데이터를 수집해야 하는 상황에서 데이터 손실은 현재 상황에서 너무 리스크가 큼
+#### 1. DB용 별도 EC2(private)
+ 
+- NAT가 다시 필요해짐 → docker 이미지를 받아오기 위한 아웃바운드 필요
+- ECR 쓰면 되는거 아닌가? → NAT 없이 쓰려면 VPC 엔드포인트 필요
+```
+  private DB EC2
+    -> com.amazonaws.ap-northeast-2.ecr.api   # ECR API/Auth
+    -> com.amazonaws.ap-northeast-2.ecr.dkr   # Docker Registry API
+    -> com.amazonaws.ap-northeast-2.s3        # 이미지 layer 다운로드
+```
+ 
+```
+  NAT Gateway 1개:
+  0.059 * 730h = 약 $43.07 / month
+ 
+  ECR용 Interface Endpoint 2개:
+  0.013 * 2 * 730h = 약 $18.98 / month
+  + S3 Gateway Endpoint = $0
+```
+ 
+  - VPC 엔드포인트를 사용한다고 해도 월 약 $19 비용이 예상됨
+  - 여기에 SSM이나 Secrets Manager가 추가된다면 추가 비용 더 발생할 것으로 예상
+  - NAT Instance → 비용은 $5/월 정도지만, 추가 관리포인트 및 관리포인트 추가
+  https://brunch.co.kr/@mentorsapiens/105
+ 
+  https://aws.amazon.com/ko/vpc/pricing/
+ 
+#### 2. DB용 별도 EC2(public)
+ 
+**장점**
+ 
+- 네트워크 추가비용 없음
+- BE/AI와 분리에 따라 별도 관리 및 리사이징 가능
+**단점**
+ 
+- 외부에서 DB 접근의 여지를 주게 됨 → DDoS 공격 표적
+- 보안 그룹 최소화 및 비표준 포트 사용, DB 비밀번호 설정 강화 등의 별도 보안조치 필요
+- 개인정보보호법 관련 검토 필요(출시 가정시)
+- 퍼블릭 IP 사용 시 월 약 $3.65 추가 과금 발생
+- 패치·백업·모니터링·장애복구를 전부 직접 구현해야 함
+- 월 $15달러 정도 별도 EC2 관리 비용 예상 + 퍼블릭 IP + EBS 요금 → RDS가 더 쌀수도 있겠는데?
+#### 3. RDS
+ 
+**장점**
+ 
+- Private Subnet에 둬도 네트워크 추가비용 0원 (컨테이너가 아니라 Docker 이미지를 pull할 필요가 없음)
+  → 다만 별도로 접속해 migration 실행해줘야함 — v1은 초기 배포라 애자일 스럽게 운영 예정, 스키마 변경이 자주 일어날 수 있음
+```
+  GitHub Actions
+    -> 백엔드 EC2 또는 배포 서버에 접속
+    -> migration 실행
+    -> 애플리케이션 재시작
+```
+ 
+- 구조적으로 인터넷 라우팅 차단 → 보안은 가장 강력
+- 백업, 패치, 모니터링 관리 위임 — 모니터링은 지금 굳이 필요할까?
+- Multi-AZ, 리드 레플리카, 스토리지 자동 확장 등 확장 경로가 마련되어 있음 → 확장성에 유리
+**단점**
+ 
+- 순수 비용이 비쌈 → 월 $15 ~ $20 예상
+  - 이 비용을 다 지불하고도 얻는 이익이 더큰가? v1에서?
+https://aws.amazon.com/ko/rds/pricing/
+ 
+#### 4. BE와 같은 EC2 컨테이너로 배치
+ 
+**장점**
+ 
+- 추가 비용X
+- 구현이 빠르고 간단
+**단점**
+ 
+- DB 메모리 사용이 많은데, BE+AI와 같이 인스턴스를 나눠 써야함
+- 보안적인 격리가 다른 옵션들에 비해 얕음
+- 백업/복구 직접해야 함
+#### RDS가 낫지 않을까 — RDS db.t3.micro
+ 
+1. 같은 EC2 배치는 우리 서비스는 전신 사진과 같은 개인정보 보호가 다소 중요하다고 판단 → 보안적인 격리 및 배포 상황에서 별도로 분리하는 것이 좋다고 판단
+   - Spring(JVM) 쪽이 얼마나 메모리를 차지할지 정확히 모르는상황 → 앱/DB 분리를 통해 각자의 메모리를 보장해 주는게 최소한 안정적인 서빙을 하는데 중요할것이라고 생각
+2. 비용 자체가 오히려 EC2 운영하는 것보다 적을 수 있음 → 월 $15달러 정도 별도 EC2 관리 비용 예상 + 퍼블릭 IP + EBS 요금(Seoul 기준 월 $18~19 - t3.small 수준으로 추정, 여기에 퍼블릭 IP 월 $3.65, EBS 스토리지 몇 GB)
+3. 우리 서비스는 v1에서 애자일하게 유저를 최대한 빨리 받아보면서 그에 기반한 데이터로 빠르게 수정할 거라고 가정 → 계속된 배포 상황에서 EC2 관리 + 보안 관리가 어려울 수 있음 — 관리 포인트 줄이기
+4. 모니터링 제공 → CPU, 연결 수, 스토리지 등
+5. 전신 사진을 필수로 받는 부분에서, 가상 피팅 이미지 및 개인의 얼굴이 드러난 전신사진은 꽤 민감도가 높은 데이터라고 판단
+- v1 단계 → `db.t3.micro`는 RDS에서 MySQL/PostgreSQL 모두 공식 지원 및 `2 vCPU`, `1 GiB RAM` 구성. 현재 트래픽에 충분할 것으로 판단(Single-AZ)
+  - 월 비용 $20 추정
+  - https://aws.amazon.com/ko/rds/pricing/
+### 1-5. Route53 & HTTPS 처리
+ 
+- Cloudflare → Route53 + CloudFront + AWS WAF + AWS Shield의 조합
+  - CDN 포함
+  - TLS/SSL 제공
+다만, 굳이 CDN+Route53을 사용한다고 했을 때, shield나 proxy 기능 사용 가능한데, 추가로 CDN+S3(FE 배포 및 이미지저장)을 포기하면서까지 Cloudflare 도입의 이유는 없다고 보임 → 두개 다 쓰면 이중 프록시
+ 
+**HTTPS 처리**
+ 
+1. 클라이언트 ↔ CDN
+   - ACM 인증서 발급 및 자동 갱신으로 TLS 처리 가능
+   - CDN으로 인해 클라이언트와 물리적으로 가까운 거리에서 TLS handshake 처리
+2. CDN ↔ EC2
+   - HTTP Only — EC2가 public에 위치하므로, 민감정보가 그대로 이동하는 보안상 약점이 될 수 있음
+   - HTTPS Only — EC2에 인증서 필요 → Nginx를 사용하지 않는다면, BE/AI가 각각 TLS 인증서 설정이 필요
+### 1-6. 보안 그룹
+ 
+#### app-sg (EC2 — BE+AI, Public Subnet)
+ 
+**인바운드**
+ 
+| 프로토콜 | 포트 | Source | 설명 |
+| --- | --- | --- | --- |
+| TCP | 80 | CloudFront  | |
+ 
+- 22번 포트 규칙 자체를 만들지 않음 — SSM 사용
+- Docker compose 설정으로 BE 컨테이너 포트만 열기 — `ports:` 로 호스트의 80번 포트에 매핑
+**아웃바운드**
+ 
+| 프로토콜 | 포트 | Destination | 설명 |
+| --- | --- | --- | --- |
+| TCP | 443 | 0.0.0.0/0 | ECR pull, SSM 통신, LLM API, PixelAPI 호출 |
+| TCP | 3306 | db-sg (RDS 보안그룹) | RDS 접근 |
+ 
+#### db-sg (RDS — Private Subnet)
+ 
+**인바운드**
+ 
+| 프로토콜 | 포트 | Source | 설명 |
+| --- | --- | --- | --- |
+| TCP | 3306 | app-sg (EC2 보안그룹) | EC2에서만 접근 허용, IP가 아니라 SG 자체를 참조 |
+ 
+- 아웃바운드 트래픽 X
+#### 배포 방식
+ 
+- 초기 스타트업 많은 유저를 모으려는 애자일한 상황에서 무중단 배포가 좋을 것 같다는 판단
+- 다만 Nginx 및 ALB를 다 쓰지않기로 결정 → 짧은 다운타임을 감수
+  - v1 기준 트래픽이 많지 않으므로
+  - **트래픽이 적은 시간대에 배포하는 전략**
+
+
+<h2>2. Docker compose 운영 전략 및 컨테이너 구성 명세</h2>
+<p><strong>Docker volume - 미사용</strong></p>
+<ul>
+<li>전신사진·상품이미지·VTON 결과 → <strong>S3</strong></li>
+<li>DB 데이터 → <strong>RDS</strong></li>
+<li>세션/인증 상태 → REST API + RDS 기반이면 컨테이너 로컬에 저장할 이유가 없음</li>
+<li>설정/시크릿 → 다음 섹션(3-3)에서 다룰 문제고, 이것도 실행 시점에 주입되는 값이라 "영속적으로 남아야 하는 상태"는 아님</li>
+</ul>
+<p><strong>restart 정책 — always</strong></p>
+<ol>
+<li>on-failure — 애자일 한 상황에서 실패시 복구만 되는것이 아닌, 항상 돌아가야 하는 게 맞다고 판단</li>
+<li>unless-stopped — 일부러 멈춘 컨테이너에 대해서는 재부팅 후에도 키지 않음</li>
+<li>always — 굳이 unless-stopped로 두고 컨테이너를 멈춘 상황을 가정할 이유가 없다고 생각했음. v1에서. 최대한 항상 띄워놓고 유저 초기 수집이 중요한 상황</li>
+</ol>
+<ul>
+<li>로그 관리</li>
+</ul>
+<p><strong>도커 네트워크 — 커스텀 브리지 명시</strong>(BE 컨테이너와 AI 컨테이너를 같은 내부 Docker로 묶음)</p>
+<ul>
+<li>
+<p>컨테이너 끼리 서비스 이름으로 통신</p>
+</li>
+<li>
+<p>기본 네트워크로 두지만, 컴포즈 파일에 의도가 명시적으로 드러내기 위함</p>
+</li>
+<li>
+<p>internal: true — 네트워크를 인터넷과 차단하는 옵션(제외)</p>
+</li>
+<li>
+<p>host network — EC2 호스트 네트워크 사용 → AI 직접 노출 차단</p>
+</li>
+</ul>
+<p><strong>로그 관리</strong></p>
+<ol>
+<li>
+<p>Docker 기본</p>
+<ul>
+<li>비용은 0원이지만</li>
+<li>로그가 계속 disk에 쌓이는 구조 — EC2 스펙을 아껴야 하는 상황</li>
+</ul>
+</li>
+<li>
+<p>CloudWatch</p>
+<ul>
+<li>비용은 있음 → <code>10GB</code>까지 늘어나도 위 계산처럼 대략 <strong>월 $4 내외</strong></li>
+<li>EC2와 분리해 로그 수집 → EC2 디스크 용량 줄이기</li>
+<li>로그접근성 용이하게 함</li>
+</ul>
+<p>https://aws.amazon.com/ko/cloudwatch/pricing/</p>
+</li>
+</ol>
+<h2>3. 이미지 빌드 및 저장 전략</h2>
+<h3>3-1. 이미지 registry</h3>
+<h4>1. Docker hub</h4>
+<ul>
+<li>장점 — 설정 난이도 X, 통용되서 사용되는 Registry</li>
+<li>단점 — 무료 티어 pull 제한이 강화됨(작년) → 인증 안 한 사용자 IP당 시간당 10회, 무료 인증 계정도 시간당 40회
+<ul>
+<li>애자일하게 자주 배포한다는 가정상 조금 불리할 수도 있을듯</li>
+<li>IAM과 연동도 힘들듯</li>
+</ul>
+</li>
+</ul>
+<h4>2. ECR</h4>
+<p><strong>장점</strong></p>
+<ul>
+<li>
+<p>IAM role로 인증 — EC2에 IAM Role 붙이면 별도의 token 필요X</p>
+</li>
+<li>
+<p>같은 AWS 내 서비스 → pull 용이(속도)</p>
+</li>
+<li>
+<p>같은 리전 내 EC2로의 데이터 전송은 무료 → EC2 퍼블릭 배치이므로 별도의 요금X</p>
+</li>
+<li>
+<p>프라이빗 저장소 GB당 월 $0.10, 신규 계정 500MB/12개월 무료</p>
+<p>→ 지금의 구조에서 크게 별도 비용 발생 안될듯</p>
+</li>
+</ul>
+<p><strong>단점</strong></p>
+<ul>
+<li>초기 인증 설정 필요</li>
+<li>딱히 없는듯?</li>
+</ul>
+<p>→ 제일 잘맞는것 같음</p>
+<h4>3. GHCR</h4>
+<p>→ github 제공 레지스트리, github actions와 밀착 통합</p>
+<p><strong>장점</strong></p>
+<ul>
+<li>github actions로 CI/CD 진행 시 build→push가 <code>GITHUB_TOKEN</code>만으로 워크플로우 안에서 자연스럽게 됨</li>
+<li>비용 0</li>
+</ul>
+<pre><code>백/AI EC2가 public subnet에 있음
+  -&gt; GHCR pull 가능
+  -&gt; NAT 불필요
+  -&gt; GHCR 비용 현재 $0
+
+DB를 RDS로 씀
+  -&gt; Docker image pull 없음
+  -&gt; GHCR/ECR 비용 고려 불필요
+</code></pre>
+<p>https://docs.github.com/en/billing/concepts/product-billing/github-packages#how-use-of-github-packages-is-measured</p>
+<p><strong>단점</strong></p>
+<ul>
+<li>EC2에서 pull 하려면 GitHub PAT(Personal Access Token)가 필요 — 어차피 CI/CD할 때 해야하는거아님?</li>
+</ul>
+<p>전반적으로 괜찮지만, 굳이 ECR보다 나은 점은 없어보임</p>
+<h4>4. Private Registry</h4>
+<ul>
+<li>장점 — 외부 의존성/속도 제한 없음, 통제권을 가짐</li>
+<li>단점 — 관리 포인트 추가(초기 스타트업 가정 시 굳이 늘릴 필요X)</li>
+</ul>
+<h3>3-2. 빌드 전략</h3>
+<ul>
+<li>
+<p>tag — latest 배제, Git SHA로 관리(애자일한 배포시 이미지 저장이 많아질 가능성 대비해 롤백 용이성을 위함)</p>
+<ul>
+<li>7자리 짧은 SHA tag 사용</li>
+<li>배포된 SHA tag 기록 — 현재 어떤 이미지가 올라가 있는지 확인</li>
+</ul>
+</li>
+<li>
+<p>rollback 정책</p>
+<ul>
+<li>
+<p>ECR 저장 비용 GB당 월 $0.10 → 이미지 하나 300~500MB 잡았을 때</p>
+</li>
+<li>
+<p>BE/AI 각각 35개까지 저장</p>
+<ul>
+<li>이미지 하나 용량 250~400MB 정도라고 가정하면 (35+35)×300MB ≈ 21GB, GB당 $0.10이니 <strong>월 약 $2.1(다소 과대 추정의 경향)</strong></li>
+<li>베이스 이미지에서 파생된 레이어는 공유 및 중복 제거해 실제로 커밋마다 쌓이는 레이어 용량은 조금 더 적을것으로 추정</li>
+</ul>
+<p>→ 정확한 건 배포 후 재측정 필요</p>
+</li>
+<li>
+<p>rollback 실행은 수동 명령보다는 CI/CD workflow에 수동 트리거하는 방식 고려</p>
+</li>
+</ul>
+</li>
+</ul>
+<h3>3-3. Secret 및 환경변수 관리</h3>
+<p>시크릿 값 ex.</p>
+<ul>
+<li>RDS 접속 정보(호스트, 포트, 사용자, 비밀번호, DB명)</li>
+<li>LLM API 키</li>
+<li>PixelAPI API 키</li>
+</ul>
+<p><strong>Secret Manager</strong></p>
+<ul>
+<li>
+<p>단점 — $0.40 + API 호출 비용</p>
+</li>
+<li>
+<p>장점 — 자동 rotation 및 RDS 네이티브 통합</p>
+<p>→ 지금 굳이 로테이션 기능(유출됐을 때 대비)이 필요없을 것이라고 판단. 그정도의 시크릿 값 없음</p>
+<p>→ 큰 조직도 아니고, env가 여려곳으로 흩어질 상황이 아니므로, 한곳에서 관리하면서 유출될 경우에 들어가서 바꾸면 된다는 논리</p>
+</li>
+</ul>
+<p><strong>Vault</strong></p>
+<ul>
+<li>별도의 서버 운용 — 별도의 관리 포인트</li>
+<li>별도의 비용 발생</li>
+</ul>
+<p><strong>SSM Parameter store 사용</strong></p>
+<ol>
+<li>
+<p>EC2 자체를 이미 SSM 접속용으로 IAM Role 가짐 → <code>ssm:GetParameter</code> 권한만 스코프를 좁혀서 추가 *새로운 인증방식 별도로 필요X</p>
+</li>
+<li>
+<p>비용 0원 — Standard 티어는 파라미터 10,000개까지, 값 4KB까지 무료</p>
+<p>https://docs.aws.amazon.com/systems-manager/latest/userguide/secure-string-parameter-kms-encryption.html</p>
+</li>
+</ol>
+<h2>4. 현재 구조의 장점과 한계</h2>
+<h3>장점</h3>
+<ol>
+<li>개인 정보 보호 여러 층에서 구조화
+<ul>
+<li>RDS private subnet으로 EC2(BE Container)만 접근 가능하게 배치</li>
+</ul>
+</li>
+<li>팀의 상황(운영 인력 많지 않음)을 고려한 관리 지점 최소화 — RDS, ECR, CloudWatch와 같은 관리형 서비스 배치</li>
+<li>v1 이후 확장 설계 고려 — FE, BE/AI 분리, DB 분리 및 SHA tagging으로 배포 잦아질 상황 대비</li>
+<li>서비스 구체적 특징을 기반으로 설계
+<ul>
+<li>전신사진이라는 민감정보 데이터 → 데이터 손실이 사업 리스크</li>
+</ul>
+</li>
+</ol>
+<h3>한계</h3>
+<ol>
+<li>완전한 무중단 배포 불가
+<ul>
+<li>기존 컨테이너를 종료하고 다시 띄우는 상황에서, 포트가 공백 상황 발생</li>
+</ul>
+</li>
+<li>컨테이너별 리소스 상한 설계 → 실측 이후 정할 예정</li>
+<li>모니터링 수준이 약함 → 로그만 확보하는 정도</li>
+</ol></body></html>
