@@ -50,7 +50,7 @@
 블라인드 일일 활성 사용자 수(DAU): 약 7만 2천 명, 100만원으로는 하루만에 고객 870명이 서비스를 이용할 것으로 예상됨. 따라서 100만원 홍보비용을 지불했을 때 **우리 서비스의 DAU : 870명**
 
 <details>
-<summary><strong>User Story Mapping</strong></summary><br>
+<summary><h3>1-1.</h3> <h3> User story mapping </h3></summary><br>
 
 ### 1. 여름이 되면서 출근시 입을 기본적인 얇은 와이셔츠를 하나 구매하려고 하는 상황 → 짧은 시간에 그냥 괜찮은 느낌의 와이셔츠를 구매하고 싶음
 
@@ -83,7 +83,7 @@
 </details>
 
 <details>
-<summary><strong>유저의 서비스 사용 흐름</strong></summary><br>
+<summary><h3>1-2.</h3> <h3> User 서비스 사용 흐름 </h3></summary><br>
 
 1. 서비스 접속
 2. 회원 가입
@@ -99,7 +99,7 @@
 </details>
 
 <details>
-<summary>유저의 사용 흐름에 따른 RPS 측정 → <strong>AVG : 0.56 RPS, Peak : 2.8 RPS</strong></summary><br>
+<summary><h3>1-3.</h3> <h3> RPS 계산 </h3></summary><br>
 
 - 사용자의 평균적인 API 요청 횟수 : 20초에 1회
 - 한 사람당 3번의 추천을 받는 대화를 주고 받는 세션의 길이 : 15분
@@ -119,7 +119,7 @@
 </details>
 
 <details>
-<summary>유저의 사용 흐름에 따른 QPS 측정 → <strong>AVG : 1.36 QPS, Peak : 6.79 QPS</strong></summary><br>
+<summary><h3>1-4.</h3> <h3> QPS 계산 </h3></summary><br>
 
 - 요청에서는 대화가 `45 / 56.25` = **80%** 의 비율을 가진다.
 - 대화는 지속적으로 DB에 저장되므로 사용자가 새로운 메시지를 전송하면
@@ -136,7 +136,7 @@
 </details>
 
 <details>
-<summary>계절형 spike 트래픽 → <strong>1.4배</strong></summary><br>
+<summary><h3>1-5.</h3> <h3> 계절형 spike 반영 </h3></summary><br>
 
 **가을 시즌 전환기(9월→10월) 의복 온라인쇼핑 거래액 전월대비 증감률, 3개년 연속:**
 
@@ -156,113 +156,9 @@
 
 </details>
 
-## 결론
-
-```
-서비스 DAU = 870 명
-스파이크 QPS ≈ 6.79 × 1.4 = 약 9.5 QPS
-스파이크 RPS ≈ 2.8 × 1.4 = 약 3.92 RPS
-```
-
-# 2. 아키텍처 설계
-
 <details>
-<summary><h3>2-1.</h3> On-premise VS Cloud Service Platform → <h3>Cloud Service Platform</h3></summary><br>
+<summary><h3>1-6.</h3> <h3> 기획 변동에 따른 RPS/QPS 재계산 </h3></summary><br>
 
-### 1. 온프레미스
-
-- 온프레미스는 데이터와 시스템을 완전 통제하며, 맞춤형 보안 설계 가능
-- but, 초기 구축 비용이 높음 → 초기 스타트업에게 금전적인 여유X, 서버 하드웨어를 살 초기 자본X
-- 확장성 고려 했을 때도 불리 → 트래픽을 대비한 여유 용량 필요
-
-  → 빠르게 성장하는 속도에 따라 트래픽을 유동적으로 처리하기 위해 클라우드 필요
-
-### 2. 클라우드
-
-- 서버나 저장공간 마련하지 않아도 됨 → 확장성 및 유연성
-- 자동 서버 확장
-
-⇒ 이제 막 시작하려는 우리 서비스 입장에서 초기 인프라 구축 비용을 아낄 수 있음
-⇒ 사용한 만큼 요금 지불
-
-그외에도,
-
-- 팀 자체가 전문 프로 개발자X → 인프라 운영 인력, 경험, 자본이 존재하지 않는 상황
-- 서버실 관리할 인력과 자원 X
-
-  → 클라우드의 관리형 보안 기능이 더 적합
-
-- https://velog.io/@dochis/%EC%B4%88%EA%B8%B0-%EC%8A%A4%ED%83%80%ED%8A%B8%EC%97%85%EC%9D%84-%EC%9C%84%ED%95%9C-%EC%84%9C%EB%B2%84%EC%84%A0%ED%83%9D-%EA%B0%80%EC%9D%B4%EB%93%9C
-- https://seokjun.kim/stop-using-aws-gcp-azure/
-- https://commandlinux.com/statistics/aws-vs-azure-vs-gcp-market-share/
-
-</details>
-
-<details>
-<summary><h3>2-2.</h3> CSP 서비스 → <h3>Amazon Web Service</h3></summary><br>
-
-후보 — GCP, Azure, AWS
-
-| 플랫폼 | 특징 |
-| --- | --- |
-| AWS | 가장 먼저 등장한 클라우드 플랫폼 |
-| Azure | Microsoft 생태계 중심 |
-| GCP | 데이터·AI 강점 |
-
-
-
-→ GCP는 $300/90일 free credit을 제공하며, AWS와 Azure은 각각 6개월/12개월 $200 free credit을 제공한다. 초기 스타트업 서비스 상황에서 비용적인 부분을 제일 우선적으로 고려했을 때 GCP가 제공하는 free credit이 300달러로 제일 높지만, 90일 내에 300달러를 다 사용할 정도의 트래픽을 받지 못해 현재 팀 상황에 제일 적합하지 않은 비용 구조라고 판단했다.
-
-**AWS VS Azure**
-
-- Azure는 마이크로소프트 제품과의 통합에서 강점을 가지고 있음 → 성능과 비용 구조가 비슷한 상황에서, 특정 회사와의 통합이 강점을 드러내는 AZURE보다는,
-  - 여러 SaaS 및 파트너 기업 생태계를 가지고 있는 AWS를 도입하기로 결정
-  - 명확하게 AWS가 낫다 보다는, 굳이 Azure를 도입할 이유가 없다고 판단
-
-- https://blog.bsgglobal.com/aws-vs-azure-vs-gcp-왜-대부분-기업은-aws를-선택할까
-- https://azure.microsoft.com/ko-kr/pricing/azure-vs-aws
-- https://docs.cloud.google.com/free/docs/free-cloud-features?hl=ko
-
-</details>
-
-<details>
-<summary><h3>2-3.</h3> 컨테이너 사용 유무 → <h3>컨테이너 사용</h3></summary><br>
-
-- 개발 환경과 운영 환경에서 발생하는 환경 차이를 차단한다.
-- 컨테이너 기술을 사용하면 하나의 Host에서 여러개의 어플리케이션을 구동할 때 완전히 격리되어 동작한다.
-  - 예를들어 Nginx 만 띄울 경우에는 굳이 사용할 필요가 없지만 Nginx + Spring 등 여러 애플리케이션을 구동할 경우 필요성이 제기된다.
-- 여러대의 EC2를 사용하여 격리하면 되지 않나? → 비용이 증가한다.
-
-</details>
-
-<details>
-<summary><h3>2-4.</h3> VPC 내 인스턴스 배치</summary><br>
-
-Public Subnet과 Private Subnet의 차이
-
-- Subnet의 라우팅 테이블에 인터넷 게이트웨이로 향하는 경로가 존재 하는가
-
-1. Frontend
-   - S3, CloudFront 사용하지 않는 경우에
-   - Public Subnet에 있어야 한다. 외부에서 접속하기 위해서는 Public Subnet에 있어야 하기 때문이다.
-   - 외부에서 접속할 수 있는 할당된 IP 주소가 필요하다.
-2. Backend
-   1. Public Subnet에 위치
-      - Public Subnet에 있으면 Hacker들의 IP Scanning 대상이 된다.
-        - 스캐닝 패킷이나 유해 트래픽은 AWS의 네트워크 인터페이스 및 보안 그룹 검사 단계까지 도달한다. DDos같은 공격이 온다면 네트워크 성능 저하가 발생할 수 있다.
-      - 고정 IP 할당 비용이 발생한다.
-   2. IP가 없는 Public Subnet에 위치
-      - 백엔드 서버는 이미지 다운로드, 외부 API 요청, 패키지 다운로드 등 아웃바운드가 필요하다. 따라서 NAT Gateway가 필요하다.
-   3. Private Subnet에 위치
-      - NAT Gateway가 필요하다. (비용)
-      - 추가로 접속할 수 있는 관리 포인트가 필요하다. Bastion, SSM, VPN
-   - **위 세 가지를 비교해보았을 때, IP가 없는 Public Subnet이나 Private Subnet에 위치시키면, NAT Gateway 비용이 필수적으로 발생한다. 현재 룩딱은 스타트업 기업으로써 저비용으로 서비스를 운영하는 것이 최선의 선택이다. 비용을 절감시키기 위해 Public Subnet에 Public IP를 할당하여 백엔드를 배치한다.**
-   - 유의해야 할 점
-     - _퍼블릭 서브넷에 퍼블릭 IP를 할당하여 인스턴스를 위치시키기 때문에 포트가 열려있다면 누구나 해당 포트를 통해 공격할 수 있다. 따라서 접속을 위한 포트, 요청 처리를 위한 포트에 대한 관리를 보안그룹을 통해 철저하게 해야 한다._
-
-</details>
-
-<h2>기획 변경 사항</h2>
 <ol>
 <li>
 <p>페르소나가 패션에 관심이 조금 더 있는데, <strong>시간 쓰기 싫어하는 사람으로 변경</strong></p>
@@ -294,6 +190,113 @@ Public Subnet과 Private Subnet의 차이
 </ul>
 <p>큰 변화는 없다고 판단. 기존 아키텍처 설계 방향 유지.</p>
 <hr>
+
+## 결론
+
+```
+서비스 DAU = 870 명
+스파이크 QPS ≈ 6.79 × 1.4 = 약 9.5 QPS
+스파이크 RPS ≈ 2.8 × 1.4 = 약 3.92 RPS
+```
+</details>
+
+# 2. 아키텍처 설계
+
+<details>
+<summary><h3>2-1.</h3> <h3> On-premise VS CSP </h3></summary><br>
+
+### 1. 온프레미스
+
+- 온프레미스는 데이터와 시스템을 완전 통제하며, 맞춤형 보안 설계 가능
+- but, 초기 구축 비용이 높음 → 초기 스타트업에게 금전적인 여유X, 서버 하드웨어를 살 초기 자본X
+- 확장성 고려 했을 때도 불리 → 트래픽을 대비한 여유 용량 필요
+
+  → 빠르게 성장하는 속도에 따라 트래픽을 유동적으로 처리하기 위해 클라우드 필요
+
+### 2. 클라우드
+
+- 서버나 저장공간 마련하지 않아도 됨 → 확장성 및 유연성
+- 자동 서버 확장
+
+⇒ 이제 막 시작하려는 우리 서비스 입장에서 초기 인프라 구축 비용을 아낄 수 있음
+⇒ 사용한 만큼 요금 지불
+
+그외에도,
+
+- 팀 자체가 전문 프로 개발자X → 인프라 운영 인력, 경험, 자본이 존재하지 않는 상황
+- 서버실 관리할 인력과 자원 X
+
+  → 클라우드의 관리형 보안 기능이 더 적합
+
+- https://velog.io/@dochis/%EC%B4%88%EA%B8%B0-%EC%8A%A4%ED%83%80%ED%8A%B8%EC%97%85%EC%9D%84-%EC%9C%84%ED%95%9C-%EC%84%9C%EB%B2%84%EC%84%A0%ED%83%9D-%EA%B0%80%EC%9D%B4%EB%93%9C
+- https://seokjun.kim/stop-using-aws-gcp-azure/
+- https://commandlinux.com/statistics/aws-vs-azure-vs-gcp-market-share/
+
+</details>
+
+<details>
+<summary><h3>2-2.</h3> <h3> CSP 비교분석 </h3></summary><br>
+
+후보 — GCP, Azure, AWS
+
+| 플랫폼 | 특징 |
+| --- | --- |
+| AWS | 가장 먼저 등장한 클라우드 플랫폼 |
+| Azure | Microsoft 생태계 중심 |
+| GCP | 데이터·AI 강점 |
+
+
+
+→ GCP는 $300/90일 free credit을 제공하며, AWS와 Azure은 각각 6개월/12개월 $200 free credit을 제공한다. 초기 스타트업 서비스 상황에서 비용적인 부분을 제일 우선적으로 고려했을 때 GCP가 제공하는 free credit이 300달러로 제일 높지만, 90일 내에 300달러를 다 사용할 정도의 트래픽을 받지 못해 현재 팀 상황에 제일 적합하지 않은 비용 구조라고 판단했다.
+
+**AWS VS Azure**
+
+- Azure는 마이크로소프트 제품과의 통합에서 강점을 가지고 있음 → 성능과 비용 구조가 비슷한 상황에서, 특정 회사와의 통합이 강점을 드러내는 AZURE보다는,
+  - 여러 SaaS 및 파트너 기업 생태계를 가지고 있는 AWS를 도입하기로 결정
+  - 명확하게 AWS가 낫다 보다는, 굳이 Azure를 도입할 이유가 없다고 판단
+
+- https://blog.bsgglobal.com/aws-vs-azure-vs-gcp-왜-대부분-기업은-aws를-선택할까
+- https://azure.microsoft.com/ko-kr/pricing/azure-vs-aws
+- https://docs.cloud.google.com/free/docs/free-cloud-features?hl=ko
+
+</details>
+
+<details>
+<summary><h3>2-3.</h3> <h3> 컨테이너 도입 </h3></summary><br>
+
+- 개발 환경과 운영 환경에서 발생하는 환경 차이를 차단한다.
+- 컨테이너 기술을 사용하면 하나의 Host에서 여러개의 어플리케이션을 구동할 때 완전히 격리되어 동작한다.
+  - 예를들어 Nginx 만 띄울 경우에는 굳이 사용할 필요가 없지만 Nginx + Spring 등 여러 애플리케이션을 구동할 경우 필요성이 제기된다.
+- 여러대의 EC2를 사용하여 격리하면 되지 않나? → 비용이 증가한다.
+
+</details>
+
+<details>
+<summary><h3>2-4.</h3> <h3> VPC 내부 인스턴스 배치 </h3></summary><br>
+
+Public Subnet과 Private Subnet의 차이
+
+- Subnet의 라우팅 테이블에 인터넷 게이트웨이로 향하는 경로가 존재 하는가
+
+1. Frontend
+   - S3, CloudFront 사용하지 않는 경우에
+   - Public Subnet에 있어야 한다. 외부에서 접속하기 위해서는 Public Subnet에 있어야 하기 때문이다.
+   - 외부에서 접속할 수 있는 할당된 IP 주소가 필요하다.
+2. Backend
+   1. Public Subnet에 위치
+      - Public Subnet에 있으면 Hacker들의 IP Scanning 대상이 된다.
+        - 스캐닝 패킷이나 유해 트래픽은 AWS의 네트워크 인터페이스 및 보안 그룹 검사 단계까지 도달한다. DDos같은 공격이 온다면 네트워크 성능 저하가 발생할 수 있다.
+      - 고정 IP 할당 비용이 발생한다.
+   2. IP가 없는 Public Subnet에 위치
+      - 백엔드 서버는 이미지 다운로드, 외부 API 요청, 패키지 다운로드 등 아웃바운드가 필요하다. 따라서 NAT Gateway가 필요하다.
+   3. Private Subnet에 위치
+      - NAT Gateway가 필요하다. (비용)
+      - 추가로 접속할 수 있는 관리 포인트가 필요하다. Bastion, SSM, VPN
+   - **위 세 가지를 비교해보았을 때, IP가 없는 Public Subnet이나 Private Subnet에 위치시키면, NAT Gateway 비용이 필수적으로 발생한다. 현재 룩딱은 스타트업 기업으로써 저비용으로 서비스를 운영하는 것이 최선의 선택이다. 비용을 절감시키기 위해 Public Subnet에 Public IP를 할당하여 백엔드를 배치한다.**
+   - 유의해야 할 점
+     - _퍼블릭 서브넷에 퍼블릭 IP를 할당하여 인스턴스를 위치시키기 때문에 포트가 열려있다면 누구나 해당 포트를 통해 공격할 수 있다. 따라서 접속을 위한 포트, 요청 처리를 위한 포트에 대한 관리를 보안그룹을 통해 철저하게 해야 한다._
+
+</details>
 
 ## 1. 아키텍처 설계
  
