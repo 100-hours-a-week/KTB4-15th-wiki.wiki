@@ -484,7 +484,7 @@ https://blog.blazingcdn.com/en-us/what-is-the-price-per-tb-of-aws-cloudfront-cdn
 - 개인정보보호법 관련 검토 필요(출시 가정시)
 - 퍼블릭 IP 사용 시 월 약 $3.65 추가 과금 발생
 - 패치·백업·모니터링·장애복구를 전부 직접 구현해야 함
-- 월 $15달러 정도 별도 EC2 관리 비용 예상 + 퍼블릭 IP + EBS 요금 → RDS가 더 쌀수도 있겠는데?
+- 월 $15달러 정도 별도 EC2 관리 비용 예상 + 퍼블릭 IP + EBS 요금 → RDS가 더 저렴할 수도 있음
 #### 3. RDS
  
 **장점**
@@ -499,12 +499,12 @@ https://blog.blazingcdn.com/en-us/what-is-the-price-per-tb-of-aws-cloudfront-cdn
 ```
  
 - 구조적으로 인터넷 라우팅 차단 → 보안은 가장 강력
-- 백업, 패치, 모니터링 관리 위임 — 모니터링은 지금 굳이 필요할까?
+- 백업, 패치, 모니터링 관리 위임 
 - Multi-AZ, 리드 레플리카, 스토리지 자동 확장 등 확장 경로가 마련되어 있음 → 확장성에 유리
 **단점**
  
 - 순수 비용이 비쌈 → 월 $15 ~ $20 예상
-  - 이 비용을 다 지불하고도 얻는 이익이 더큰가? v1에서?
+  - '이 비용을 다 지불하고도 얻는 이익이 더 클것인가'
 https://aws.amazon.com/ko/rds/pricing/
  
 #### 4. BE와 같은 EC2 컨테이너로 배치
@@ -521,7 +521,7 @@ https://aws.amazon.com/ko/rds/pricing/
 #### RDS가 낫지 않을까 — RDS db.t3.micro
  
 1. 같은 EC2 배치는 우리 서비스는 전신 사진과 같은 개인정보 보호가 다소 중요하다고 판단 → 보안적인 격리 및 배포 상황에서 별도로 분리하는 것이 좋다고 판단
-   - Spring(JVM) 쪽이 얼마나 메모리를 차지할지 정확히 모르는상황 → 앱/DB 분리를 통해 각자의 메모리를 보장해 주는게 최소한 안정적인 서빙을 하는데 중요할것이라고 생각
+   - Spring(JVM) 쪽이 얼마나 메모리를 차지할지 정확히 모르는상황 → 앱/DB 분리를 통해 각자의 메모리를 보장해 주는게 최소한 안정적인 서빙을 하는데 중요할것이라고 판단
 2. 비용 자체가 오히려 EC2 운영하는 것보다 적을 수 있음 → 월 $15달러 정도 별도 EC2 관리 비용 예상 + 퍼블릭 IP + EBS 요금(Seoul 기준 월 $18~19 - t3.small 수준으로 추정, 여기에 퍼블릭 IP 월 $3.65, EBS 스토리지 몇 GB)
 3. 우리 서비스는 v1에서 애자일하게 유저를 최대한 빨리 받아보면서 그에 기반한 데이터로 빠르게 수정할 거라고 가정 → 계속된 배포 상황에서 EC2 관리 + 보안 관리가 어려울 수 있음 — 관리 포인트 줄이기
 4. 모니터링 제공 → CPU, 연결 수, 스토리지 등
@@ -653,7 +653,7 @@ https://aws.amazon.com/ko/rds/pricing/
 <li>단점 — 무료 티어 pull 제한이 강화됨(작년) → 인증 안 한 사용자 IP당 시간당 10회, 무료 인증 계정도 시간당 40회
 <ul>
 <li>애자일하게 자주 배포한다는 가정상 조금 불리할 수도 있을듯</li>
-<li>IAM과 연동도 힘들듯</li>
+<li>IAM과 연동도 힘들 것으로 예상</li>
 </ul>
 </li>
 </ul>
@@ -677,7 +677,6 @@ https://aws.amazon.com/ko/rds/pricing/
 <p><strong>단점</strong></p>
 <ul>
 <li>초기 인증 설정 필요</li>
-<li>딱히 없는듯?</li>
 </ul>
 <p>→ 제일 잘맞는것 같음</p>
 <h4>3. GHCR</h4>
@@ -699,7 +698,7 @@ DB를 RDS로 씀
 <p>https://docs.github.com/en/billing/concepts/product-billing/github-packages#how-use-of-github-packages-is-measured</p>
 <p><strong>단점</strong></p>
 <ul>
-<li>EC2에서 pull 하려면 GitHub PAT(Personal Access Token)가 필요 — 어차피 CI/CD할 때 해야하는거아님?</li>
+<li>EC2에서 pull 하려면 GitHub PAT(Personal Access Token)가 필요</li>
 </ul>
 <p>전반적으로 괜찮지만, 굳이 ECR보다 나은 점은 없어보임</p>
 <h4>4. Private Registry</h4>
@@ -759,7 +758,7 @@ DB를 RDS로 씀
 <li>
 <p>장점 — 자동 rotation 및 RDS 네이티브 통합</p>
 <p>→ 지금 굳이 로테이션 기능(유출됐을 때 대비)이 필요없을 것이라고 판단. 그정도의 시크릿 값 없음</p>
-<p>→ 큰 조직도 아니고, env가 여려곳으로 흩어질 상황이 아니므로, 한곳에서 관리하면서 유출될 경우에 들어가서 바꾸면 된다는 논리</p>
+<p>→ 큰 조직도 아니고, env가 여려곳으로 흩어질 상황이 아니므로, 한곳에서 관리하면서 유출될 경우에 들어가서 바꾸면 된다고 판단함</p>
 </li>
 </ul>
 <p><strong>Vault</strong></p>
