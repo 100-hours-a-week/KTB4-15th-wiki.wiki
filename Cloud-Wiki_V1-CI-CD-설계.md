@@ -1,4 +1,4 @@
-# 7. CI(지속적 통합) 파이프라인 설계
+# 1. CI(지속적 통합) 파이프라인 설계
 
 <details><summary><h3> 7-0. CI/CD의 필요성</h3></summary>
 
@@ -28,7 +28,7 @@ Hosted Runner
 
 </details>
 
-<details><summary><h3> 7-1. CI 도구</h3></summary>
+<details><summary><h3> 1-1. CI 도구</h3></summary>
 
 - 코드저장소 — github
 - 팀: 6명, 클라우드 담당 2명이 인프라+CI/CD 겸임
@@ -104,7 +104,7 @@ Hosted Runner
 
 </details>
 
-<details><summary><h3>7-4. 브랜치 구조</h3></summary>
+<details><summary><h3>1-2. 브랜치 구조</h3></summary>
 
 - 브랜치 구조
     - FE
@@ -127,7 +127,7 @@ Hosted Runner
 
 </details>
 
-<details><summary><h3>7-5. CI 워크플로우</h3></summary>
+<details><summary><h3>1-3. CI 워크플로우</h3></summary>
 #### 1. FE
 
 - 브랜치
