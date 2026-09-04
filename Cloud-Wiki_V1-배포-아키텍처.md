@@ -1,7 +1,7 @@
 
 <html><head></head><body><h1>LookDDak V1 인프라 설계 문서</h1>
 
-# 1. 서비스 규모
+<details><summary><h1>1. 서비스 규모 정의 </h1></summary>
 
 우리 서비스의 대상 : 직장인 2030 남성, 2030 직장인 남성이 자주 이용하는 커뮤니티는 **Blind**
 
@@ -200,7 +200,9 @@
 ```
 </details>
 
-# 2. 아키텍처 설계
+</details>
+
+<details><summary><h1>2. 아키텍처 설계</h1></summary>
 
 <img width="647" height="579" alt="Image" src="https://github.com/user-attachments/assets/908db132-4d14-4745-8dfc-6211b9b2df21" />
 
@@ -589,7 +591,9 @@ https://aws.amazon.com/ko/rds/pricing/
 
 </details>
 
-# 3. Docker compose 운영 전략 및 컨테이너 구성 명세
+</details>
+
+<details><summary><h1> 3. Docker compose 운영 전략 및 컨테이너 구성 명세</h1></summary>
 
 <p><strong>Docker volume - 미사용</strong></p>
 <ul>
@@ -642,7 +646,9 @@ https://aws.amazon.com/ko/rds/pricing/
 </li>
 </ol>
 
-# 4. 이미지 빌드 및 저장 전략
+</details>
+
+<details><summary><h1>4. 이미지 빌드 및 저장 전략</h1></summary>
 
 <details>
 <summary><h3>4-1.</h3> <h3> Registry </h3></summary><br>
@@ -777,40 +783,55 @@ DB를 RDS로 씀
 </li>
 </ol>
 </details>
+</details>
 
-# 5. 현재 구조의 장점과 한계
+<details><summary><h1>5. 현재 구조의 장점과 한계</h1></summary>
 
-<h3>장점</h3>
-<ol>
-<li>개인 정보 보호 여러 층에서 구조화
-<ul>
-<li>RDS private subnet으로 EC2(BE Container)만 접근 가능하게 배치</li>
-</ul>
-</li>
-<li>팀의 상황(운영 인력 많지 않음)을 고려한 관리 지점 최소화 — RDS, ECR, CloudWatch와 같은 관리형 서비스 배치</li>
-<li>v1 이후 확장 설계 고려 — FE, BE/AI 분리, DB 분리 및 SHA tagging으로 배포 잦아질 상황 대비</li>
-<li>서비스 구체적 특징을 기반으로 설계
-<ul>
-<li>전신사진이라는 민감정보 데이터 → 데이터 손실이 사업 리스크</li>
-</ul>
-</li>
-</ol>
-<h3>한계</h3>
-<ol>
-<li>완전한 무중단 배포 불가
-<ul>
-<li>기존 컨테이너를 종료하고 다시 띄우는 상황에서, 포트가 공백 상황 발생</li>
-</ul>
-</li>
-<li>컨테이너별 리소스 상한 설계 → 실측 이후 정할 예정</li>
-<li>모니터링 수준이 약함 → 로그만 확보하는 정도</li>
-</ol></body></html>
+HTML 태그(`<h3>`, `<ol>`, `<ul>` 등)를 순수 마크다운(Markdown) 문법으로 깔끔하게 정돈한 내용입니다.
 
+---
+
+### 장점
+
+1. **개인 정보 보호 여러 층에서 구조화**
+* RDS private subnet으로 EC2(BE Container)만 접근 가능하게 배치
+
+
+2. **팀의 상황(운영 인력 많지 않음)을 고려한 관리 지점 최소화**
+* RDS, ECR, CloudWatch와 같은 관리형 서비스 배치
+
+
+3. **v1 이후 확장 설계 고려**
+* FE, BE/AI 분리, DB 분리 및 SHA tagging으로 배포 잦아질 상황 대비
+
+
+4. **서비스 구체적 특징을 기반으로 설계**
+* 전신사진이라는 민감정보 데이터 → 데이터 손실이 사업 리스크
+
+
+
+### 한계
+
+1. **완전한 무중단 배포 불가**
+* 기존 컨테이너를 종료하고 다시 띄우는 상황에서, 포트가 공백 상황 발생
+
+
+2. **컨테이너별 리소스 상한 설계**
+* 실측 이후 정할 예정
+
+
+3. **모니터링 수준이 약함**
+* 로그만 확보하는 정도
+
+</details>
 <details><summary><h1>6. Docker-compose.yml (미완)</h1></summary>
+
+None
 
 </details>
 
-# 7. CI(지속적 통합) 파이프라인 설계
+
+<details><summary><h1>7. CI(지속적 통합) 파이프라인 설계</h1></summary>
 
 <details><summary><h3> 7-0. CI/CD의 필요성</h3></summary>
 
@@ -1061,4 +1082,6 @@ jobs:
     
 
 ```
+</details>
+
 </details>
