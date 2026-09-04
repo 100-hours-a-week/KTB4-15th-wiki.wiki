@@ -1,146 +1,168 @@
 # 1. CI(지속적 통합) 파이프라인 설계
 
-<details><summary><h3> CI/CD의 필요성</h3></summary>
+<details><summary><h3>CI/CD의 필요성</h3></summary>
 
-룩딱은 스타트업 기업으로써 코드의 변경사항이 많다. 따라서 코드 통합 과정이 타 기업보다 더 많이 이루어진다. 따라서 CI/CD 환경을 구축하여 지속적으로 코드를 통합하고 품질을 개선하며 빠르게 배포하고자 한다.
+룩딱은 스타트업 기업으로서 코드 변경이 자주 발생한다. 따라서 코드 통합 과정도 빈번하게 이루어질 수밖에 없다.
 
-</details>
-
-<details><summary><h3> Self Hosted Runner vs Hosted Runner</h3></summary>
-
-룩딱은 이제 막 출시를 한 스타트업 기업이므로, 현재 상황에서는 비용을 최소화하는 것이 우선적인 과제이다.
-
-Self Hosted Runner
-
-- CI 환경이 항상 같은 서버에서 실행되기 때문에, 캐싱 등을 활용할 수 있어 빌드 시간이 단축된다.
-- Polling 방식을 이용해서 Github Code를 가져오면, Hosted Runner와 달리 외부에서 접근할 접근 포인트를 만들지 않아도 된다.
-- EC2 내에 별도로 CI/CD 도구를 설치 해야 하므로 EC2의 리소스를 사용해야 한다.
-- 유지보수를 직접 수행해야 한다.
-
-Hosted Runner
-
-- Github, GitLab 등에서 제공하는 CI/CD 러너이다.
-- 별도의 서버 구축이나 유지보수를 할 필요가 없다.
-- 항상 다른 독립적인 환경에서 진행되므로 배포 시 EC2 접속 등이 필요하다.
-- 항상 다른 독립적인 환경이기 때문에 이전 작업에 영향을 받지 않는다.
-
-위 사항을 고려하여 CI/CD 도구를 선택하도록 한다.
+이에 따라 CI/CD 환경을 구축하여 코드를 지속적으로 통합하고, 품질을 검증하며, 빠르게 배포할 수 있는 구조를 마련하고자 한다.
 
 </details>
 
-<details><summary><h3> 1-1. CI 도구</h3></summary>
+<details><summary><h3>Self Hosted Runner vs Hosted Runner</h3></summary>
 
-- 코드저장소 — github
-- 팀: 6명, 클라우드 담당 2명이 인프라+CI/CD 겸임
+룩딱은 이제 막 출시를 시작한 스타트업 기업이므로, 현재 단계에서는 비용을 최소화하는 것이 우선적인 과제이다.
+
+**1. Self Hosted Runner**
+
+- 장점
+  - CI 환경이 항상 같은 서버에서 실행되므로, 캐싱 등을 활용해 빌드 시간을 단축할 수 있다.
+  - Polling 방식으로 GitHub 코드를 가져오면, Hosted Runner와 달리 외부 접근 포인트를 별도로 만들지 않아도 된다.
+
+- 단점
+  - EC2 내부에 별도의 CI/CD 도구를 설치해야 하므로 EC2 리소스를 사용한다.
+  - 유지보수를 직접 수행해야 한다.
+
+**2. Hosted Runner**
+
+GitHub, GitLab 등에서 제공하는 CI/CD 러너이다.
+
+- 장점
+  - 별도의 서버 구축이나 유지보수가 필요 없다.
+  - 매번 독립적인 환경에서 실행되므로 이전 작업의 영향을 받지 않는다.
+
+- 단점
+  - 매번 다른 독립 환경에서 실행되므로, 배포 시 EC2 접속 등 별도 처리가 필요하다.
+
+위 사항을 고려하여 CI/CD 도구를 선택한다.
+
+</details>
+
+<details><summary><h3>1-1. CI 도구</h3></summary>
+
+- 코드 저장소: GitHub
+- 팀 구성: 6명, 클라우드 담당 2명이 인프라와 CI/CD를 겸임
 - 배포 대상: EC2 1대, Docker Compose, ECR
-- 최종 산출물: Docker 이미지 (BE/AI 각각) → ECR push
+- 최종 산출물: Docker 이미지(BE/AI 각각) -> ECR push
 
-1. **Github actions**
-    
-    `비용` — ‘실행 시간’에 따라 과금
-    
-    - private repo Free 플랜 월 2,000분, artifact storage 500MB, cache storage repo당 10GB
-    - public repo는 무제한, 초과 시 분당 $0.006
-    
-    https://docs.github.com/en/billing/concepts/product-billing/github-actions
-    
-    https://docs.github.com/en/billing/reference/actions-runner-pricing
-    
-    → public repo 사용 예정. 별도의 요금 X
-    
-    `장점`
-    
-    - github와 일체 — git push, pr 날리기와 같은 행동과 연동되어 runner가 동작 → 별도 서버 필요X
-    - public repo 사용시 무료
-    - private이라고 해도, v1의 트래픽 수준에서는 요금 부과 안 될 정도
-    
-    `단점`
-    
-    - github 생태계에 제한되어 있음
-    
-2. **Gitlab CI/CD**
-    
-    저장소, 이슈 관리, 컨테이너 레지스트리, 파이프라인까지 관리해주는 종합 플랫폼
-    
-    `장점`
-    
-    - 컨테이너 레지스트리가 기본 내장돼 있어, GitLab만 쓴다면 ECR 없이도 이미지 저장 가능 — 이미 ECR 사용 예정. 의미X
-    
-    `단점`
-    
-    - github repo 쓰려면 저장소 이전 필요 — 관리지점 하나 추가
-    - 무료 한도 월 400분 — github actions보다 비용 발생 확률 높음
-        
-        https://about.gitlab.com/pricing/
-        
+1. **GitHub Actions**
+
+   `비용` - 실행 시간 기준 과금
+
+   - Private repo Free 플랜 기준 월 2,000분, artifact storage 500MB, cache storage repo당 10GB 제공
+   - Public repo는 무제한 제공, 초과 시 분당 $0.006 과금
+
+   https://docs.github.com/en/billing/concepts/product-billing/github-actions
+
+   https://docs.github.com/en/billing/reference/actions-runner-pricing
+
+   -> Public repo를 사용할 예정이므로 별도 요금은 발생하지 않는다.
+
+   `장점`
+
+   - GitHub와 통합되어 있어 git push, PR 생성 등의 동작과 연동해 runner가 실행된다.
+   - 별도 서버가 필요 없다.
+   - Public repo 사용 시 무료이다.
+   - Private repo를 사용하더라도 V1 트래픽 수준에서는 요금이 부과될 가능성이 낮다.
+
+   `단점`
+
+   - GitHub 생태계에 종속된다.
+
+2. **GitLab CI/CD**
+
+   저장소, 이슈 관리, 컨테이너 레지스트리, 파이프라인을 함께 관리할 수 있는 종합 플랫폼이다.
+
+   `장점`
+
+   - 컨테이너 레지스트리가 기본 내장되어 있어 GitLab만 사용한다면 ECR 없이도 이미지 저장이 가능하다.
+   - 단, 이미 ECR을 사용할 예정이므로 해당 장점의 의미는 크지 않다.
+
+   `단점`
+
+   - GitHub repo를 사용하려면 저장소 이전이 필요하며, 관리 지점이 추가된다.
+   - 무료 한도가 월 400분으로 GitHub Actions보다 비용 발생 가능성이 높다.
+
+   https://about.gitlab.com/pricing/
 
 3. **Jenkins**
-    
-    장점
-    
-    - 어떤 SCM·클라우드·빌드 환경과도 연동 가능 (플러그인 생태계가 압도적)
-    - 파이프라인 설계 자유도가 높음
-    
-    단점
-    
-    - 별도의 관리포인트 — 서버를 띄워놔야 함(추가 EC2 필요)
-    - 서버 보안, 패치, 업데이트 등 관리 포인트 추가
+
+   `장점`
+
+   - 다양한 SCM, 클라우드, 빌드 환경과 연동할 수 있다.
+   - 플러그인 생태계가 풍부하다.
+   - 파이프라인 설계 자유도가 높다.
+
+   `단점`
+
+   - 별도의 관리 포인트가 생긴다.
+   - 서버를 직접 운영해야 하므로 추가 EC2가 필요하다.
+   - 서버 보안, 패치, 업데이트 등 운영 부담이 증가한다.
 
 4. **CircleCI**
-    - SaaS 서비스
-    - 고성능 도커 캐시 레이어를 사용한다.
-    - Github에 내장되지 않은 서드파티 CI이기 때문에 별도로 웹훅을 별도로 설정하여야 한다.
-    - 비용
-        - 월 6000분 무료
-        - 5명 사용자 제한 (웹 훅 메세지에 있는 개발자 계정 정보를 확인하고 5명까지만 제한하도록 함)
-    
-    → 우리팀은 6명의 개발자가 있기 때문에 적합하지 않음
-    
+
+   SaaS 기반 CI/CD 서비스이다.
+
+   - 고성능 Docker 캐시 레이어를 사용할 수 있다.
+   - GitHub에 내장된 서비스가 아닌 서드파티 CI이므로 별도 Webhook 설정이 필요하다.
+   - 비용
+     - 월 6,000분 무료
+     - 사용자 5명 제한
+     - Webhook 메시지에 포함된 개발자 계정 정보를 확인하고 5명까지만 제한하도록 구성해야 한다.
+
+   -> 우리 팀은 개발자가 6명이므로 적합하지 않다.
+
 5. **DroneCI**
-    - Self-hosted 서비스
-    - 파이프라인의 매 단계(빌드, 테스트, 배포)가 각각 독립된 Docker 컨테이너에서 동작
-    
-    → On-promise 유지보수 및 리소스 비용이 든다.
+
+   Self-hosted 기반 CI/CD 서비스이다.
+
+   - 파이프라인의 각 단계(빌드, 테스트, 배포)가 독립된 Docker 컨테이너에서 동작한다.
+
+   -> On-premise 유지보수 및 리소스 비용이 발생한다.
 
 </details>
 
 <details><summary><h3>1-2. 브랜치 구조</h3></summary>
 
-- 브랜치 구조
-    - FE
-        - main : 배포 브랜치
-        - develop : 배포 이전 개발된 코드를 병합하고 CI를 진행하는 브랜치
-        - feature : 기능을 개발하는 브랜치
-        - hotfix : 급하게 수정해야하는 버그를 고치는 브랜치
+1. **FE**
 
-        → dev를 둔다 — dev를 안둬서 main에 자주 합쳐지는 상황을 가정했을 때, 통합 검증이 안된 상태로 CDN에 배포된다면 리소스 낭비가 많아짐
-        → 룩딱은 QA를 진행할 인력이 없고 규모도 안되기 때문에, 따로 release 브랜치를 두지 않고, 기능 개발 → develop → main 개발된 기능이 즉시 배포되도록 한다.
-                
-    - BE
-        - main : EC2 내의 BE Docker Container에 배포하는 브랜치
-        - 이하는 위와 동일
-       
-        
-    - AI
-        - main : EC2 내의 AI BE Docker Container에 배포하는 브랜치
-        - 이하는 위와 동일
+   - main: 배포 브랜치
+   - dev: 배포 이전 개발된 코드를 병합하고 CI를 진행하는 브랜치
+   - feat: 기능 개발 브랜치
+   - hotfix: 긴급 수정이 필요한 버그를 처리하는 브랜치
+
+   -> dev를 둔다. dev 없이 main에 자주 합쳐지는 상황을 가정하면, 통합 검증이 되지 않은 상태로 CDN에 배포되어 리소스 낭비가 발생할 수 있다.
+
+   -> 룩딱은 QA를 전담할 인력이 없고 규모도 크지 않으므로, 별도의 release 브랜치는 두지 않는다. 기능 개발 -> develop -> main 흐름으로 개발된 기능이 즉시 배포되도록 한다.
+
+2. **BE**
+
+   - main: EC2 내부 BE Docker Container에 배포하는 브랜치
+   - 이하는 FE와 동일
+
+3. **AI**
+
+   - main: EC2 내부 AI BE Docker Container에 배포하는 브랜치
+   - 이하는 FE와 동일
 
 </details>
 
 <details><summary><h3>1-3. CI 워크플로우</h3></summary>
+
 #### 1. FE
 
-AWS EC2 OS : 
-    26.04 -> 너무 최신 소프트웨어라 안정성 검증이 아직 덜 됨
-    24.04 -> 2년동안 큰 문제 없이 검증된 버전, 보안 지원 : 29.04
-    22.04 -> 4년전에 나온 안정성이 높은 검증된 버전, 보안 지원 : 27.04
-    보안 지원이 짧거나(22.04) 안정성 검증이 안 된(26.04) 다른 버전을 쓸 이유가 없으므로 24 버전 선택
+AWS EC2 OS:
+
+- 26.04: 너무 최신 소프트웨어라 안정성 검증이 아직 충분하지 않다.
+- 24.04: 약 2년 동안 큰 문제 없이 검증된 버전이며, 보안 지원은 29.04까지 제공된다.
+- 22.04: 약 4년 전에 나온 안정성이 높은 검증된 버전이며, 보안 지원은 27.04까지 제공된다.
+
+보안 지원이 짧거나(22.04), 안정성 검증이 충분하지 않은(26.04) 다른 버전을 사용할 이유가 없으므로 24 버전을 선택한다.
 
 - 브랜치
-    - dev를 둔다 — dev를 안둬서 main에 자주 합쳐지는 상황을 가정했을 때, 통합 검증이 안된 상태로 CDN에 배포된다면 리소스 낭비가 많아짐
-        
-        → dev를 두고 통합 검증을 하고 배포되는 식이 자원 낭비를 줄이는 구조
-        
+  - dev를 둔다. dev 없이 main에 자주 합쳐지는 상황을 가정하면, 통합 검증이 되지 않은 상태로 CDN에 배포되어 리소스 낭비가 발생할 수 있다.
+
+    -> dev를 두고 통합 검증을 거친 뒤 배포하는 방식이 자원 낭비를 줄이는 구조이다.
+
 - workflows
 
 ```yaml
@@ -173,30 +195,30 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'pnpm'  
+          cache: 'pnpm'
         # pnpm 의존성을 GitHub 원격 스토리지에 자동 캐싱
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        # 의존성 설치 (캐시 활용)
-        
+        # 의존성 설치(캐시 활용)
+
       - name: Type check
         run: pnpm exec tsc --noEmit
-	      # TypeScript 타입 검사
+        # TypeScript 타입 검사
 
       - name: Run Lint
         run: pnpm lint
-        # ESLint / Code Style 검사 (package.json에 lint 스크립트가 정의되어 있어야 함)
+        # ESLint / Code Style 검사(package.json에 lint 스크립트가 정의되어 있어야 함)
 
       - name: Run Build
         run: pnpm build
         # Vite 빌드
 ```
 
-#### 1. BE
+#### 2. BE
 
-- JDK :
-    - 백엔드에서 아직 정해지지 않았으므로 JDK17로 가정
+- JDK
+  - 백엔드에서 아직 확정되지 않았으므로 JDK 17로 가정한다.
 
 ```yaml
 name: Lookddack BE CI
@@ -224,7 +246,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
-        # Gradle을 따로 세팅하는 이유 : 원격 스토리지의 캐시 기능을 활용하여 build cache를 사용하기 위해서
+        # Gradle을 별도로 세팅하는 이유:
+        # 원격 스토리지 캐시 기능을 활용하여 build cache를 사용하기 위함
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -236,63 +259,64 @@ jobs:
 
       - name: Run Build
         run: ./gradlew build --build-cache -x test
-        
-    
-
 ```
+
 </details>
 
 <details><summary><h3>1-4. Docker Image 관리 전략</h3></summary>
 
+*1단계에서 정리한 부분과 겹치므로 간단히 정리한다.*
 
-*1단계에서 정리한 부분과 겹침 — 간단히 정리
+- Registry: ECR
+- Repository 구성: BE/AI 각각 별도 저장소로 분리
 
-- registry — ECR
-- Repository 구성 — BE/AI 각각 별도 저장소로 분리
-    
-    `분리 이유`
-    
-    - 서비스 특성상 BE/AI 담당 인원이 명확히 분리된 팀 구조 — 담당 인원 및 서로의 역할 분리가 명확히 되어있어, 각각의 독립적인 개발 주기를 보장하기 위함
-    - 배포 주기는 동일하지만, BE, AI 팀의 상황에 따른 배포를 위해 분리된 구조로 설계
-    - 저장소별로 독립적인 보관개수 설정 가능 및 IAM 권한 부여 가능
-    - 이미지 분리를 통해 이미지 추적 쉬워짐
-    
-- Tag 정책 — **Git commit SHA (7자리 짧은 SHA)** 사용, latest 배제
-    - 애자일한 배포로 이미지가 자주 쌓이는 상황에서 롤백 용이성 위함
-    - Sem.ver 제외 이유 → 애자일하게 배포하여 유저를 빠르게 수집해야 하는 상황에서, 배포도 자주 일어날텐데, tag 기준을 고르는 거 자체가 병목이 될 수 있음
-        
-        ```
-        이번 배포는 1.0.1인가?
-        이번엔 기능 추가니까 1.1.0인가?
-        API 변경됐으니 2.0.0인가?
-        ```
-        
-        내부 기준을 정하면 되겠지만, 굳이 시간 투자할 이유X 
-        
+  `분리 이유`
 
-- 이미지 관리 정책 — BE/AI 각각 35개씩 저장(기간 기반 삭제X)
-    - rollback 정책
-        - ECR 저장 비용 GB당 월 $0.10 → 이미지 하나 300~500MB 잡았을 때
-        - BE/AI 각각 35개까지 저장
-            - 이미지 하나 용량 250~400MB 정도라고 가정하면 (35+35)×300MB ≈ 21GB, GB당 $0.10이니 **월 약 $2.1(다소 과대 추정의 경향)**
-            - 베이스 이미지에서 파생된 레이어는 공유 및 중복 제거해 실제로 커밋마다 쌓이는 레이어 용량은 조금 더 적을것으로 추정
-            
-            → 정확한 건 배포 후 재측정 필요
-            
-            → 2~4일치 이미지 추정
-            
-            - untagged image는 1일 후 삭제
-        
-        → 추후 개발 진행 후 배포 빈도 확인 후 결과에 따라 재조정 여부 있음
+  - 서비스 특성상 BE/AI 담당 인원이 명확히 분리된 팀 구조이다.
+  - 담당 인원과 역할이 명확히 분리되어 있으므로, 각각의 독립적인 개발 주기를 보장하기 위함이다.
+  - 배포 주기는 동일하지만, BE와 AI 팀의 상황에 맞춰 배포할 수 있도록 분리된 구조로 설계한다.
+  - 저장소별로 독립적인 보관 개수 설정 및 IAM 권한 부여가 가능하다.
+  - 이미지 분리를 통해 이미지 추적이 쉬워진다.
+
+- Tag 정책: **Git commit SHA(7자리 짧은 SHA)** 사용, latest 배제
+
+  - 애자일한 배포로 이미지가 자주 쌓이는 상황에서 롤백을 용이하게 하기 위함이다.
+  - SemVer 제외 이유
+
+    -> 애자일하게 배포하여 유저를 빠르게 수집해야 하는 상황에서는 배포가 자주 발생할 수 있다. 이때 태그 기준을 정하는 것 자체가 병목이 될 수 있다.
+
+    ```text
+    이번 배포는 1.0.1인가?
+    이번엔 기능 추가니까 1.1.0인가?
+    API 변경됐으니 2.0.0인가?
+    ```
+
+    내부 기준을 정할 수는 있지만, 현재 단계에서 굳이 시간을 투자할 이유는 없다.
+
+- 이미지 관리 정책: BE/AI 각각 35개씩 저장(기간 기반 삭제 X)
+
+  - Rollback 정책
+    - ECR 저장 비용은 GB당 월 $0.10이다.
+    - 이미지 하나를 300~500MB로 가정한다.
+    - BE/AI 각각 35개까지 저장한다.
+      - 이미지 하나 용량을 250~400MB 정도로 가정하면 `(35 + 35) × 300MB ≈ 21GB`이다.
+      - GB당 $0.10이므로 **월 약 $2.1** 수준이다.
+      - 다소 과대 추정의 경향이 있다.
+      - 베이스 이미지에서 파생된 레이어는 공유 및 중복 제거되므로, 실제로 커밋마다 쌓이는 레이어 용량은 조금 더 적을 것으로 추정한다.
+
+    -> 정확한 비용은 배포 후 재측정이 필요하다.
+
+    -> 약 2~4일치 이미지로 추정한다.
+
+    - untagged image는 1일 후 삭제한다.
+
+  -> 추후 개발 진행 후 배포 빈도를 확인하고, 결과에 따라 재조정할 수 있다.
 
 </details>
 
 ### 피드백
 
-- 위키 구조 수정 — 단계별로 문서화 / 위키에 클라우드 섹션 추가
-- jar/docker file 분리 — 맞을지? 우분투환경에 의해 달라질 것 — 지금은 감수해도 될듯
-- 리포 별로 브랜치 표로 정리 — CI Trigger 개요 정리
-- 빠른 배포를 위해 포기한 것들(한계점)이 무엇일지 정리
-- 문서화 정리
-
-→ 3단계 승인받을 때 같이 리뷰하기
+- jar/docker file 분리: 적합한지 검토 필요. Ubuntu 환경에 따라 달라질 수 있으나, 현재는 감수 가능할 것으로 판단
+- repo별 브랜치 구조를 표로 정리
+- CI Trigger 개요 정리
+- 빠른 배포를 위해 포기한 것들(한계점) 정리
