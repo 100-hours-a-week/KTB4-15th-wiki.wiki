@@ -787,8 +787,6 @@ DB를 RDS로 씀
 
 <details><summary><h1>5. 현재 구조의 장점과 한계</h1></summary>
 
-HTML 태그(`<h3>`, `<ol>`, `<ul>` 등)를 순수 마크다운(Markdown) 문법으로 깔끔하게 정돈한 내용입니다.
-
 ---
 
 ### 장점
