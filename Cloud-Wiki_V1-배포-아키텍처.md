@@ -806,94 +806,8 @@ DB를 RDS로 씀
 <li>모니터링 수준이 약함 → 로그만 확보하는 정도</li>
 </ol></body></html>
 
-<details><summary><h1>6. Docker-compose.yml</h1></summary>
+<details><summary><h1>6. Docker-compose.yml (미완)</h1></summary>
 
-# 6. Docker-compose.yml
-
-```yaml
-networks:
-  app-network:
-    driver: bridge
-
-
-services:
-  be:
-    image: ${ECR_REGISTRY}/lookddak-be:${IMAGE_TAG}
-    container_name: lookddak-be
-    restart: always
-    ports:
-      - "80:8080"
-    networks:
-      - app-network
-    depends_on:
-      - ai
-      # AI 컨테이너가 먼저 뜨도록 시작 순서만 보장. health 조건부 의존은 걸지 않음
-      # → BE 헬스체크가 AI 상태까지 떠안으면, AI가 잠깐 재시작할 때마다
-      #    BE까지 불필요하게 unhealthy 판정되는 문제가 생기기 때문.
-    env_file:
-      - .env.be
-    environment:
-      - SPRING_PROFILES_ACTIVE=prod
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 40s
-      # JVM 클래스 로딩·컨텍스트 초기화가 15~30초 이상 걸릴 수 있어 넉넉히 잡음
-      
-    logging:
-      driver: awslogs
-      options:
-        awslogs-region: ap-northeast-2
-        awslogs-group: /lookddak/be
-        awslogs-stream-prefix: be
-        awslogs-create-group: "true"
-
-    stop_grace_period: 30s # CI/CD 후 배포 방식 변경될 가능성 있음
-    
-    deploy:
-      resources:
-        limits:
-          memory: 2g
-          # 실측 전 느슨한 안전장치용 상한. Spring Boot(JVM) 추정 사용량
-          # (~700MB~1.2GB)에 여유를 얹은 값으로, 이 컨테이너 하나가
-          # t3.medium(4GB) 메모리를 전부 잡아먹는 것만 방지하는 목적
-
-  ai:
-    image: ${ECR_REGISTRY}/lookddak-ai:${IMAGE_TAG}
-    container_name: lookddak-ai
-    restart: always
-    expose:
-      - "8000"
-    networks:
-      - app-network
-    env_file:
-      - .env.ai
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-      # Python/uvicorn은 JVM보다 기동이 훨씬 빠르므로 BE와 다른 값을 사용
-    logging:
-      driver: awslogs
-      options:
-        awslogs-region: ap-northeast-2
-        awslogs-group: /lookddak/ai
-        awslogs-stream-prefix: ai
-        awslogs-create-group: "true"
-    stop_grace_period: 15s
-
-    deploy:
-      resources:
-        limits:
-          memory: 1g
-          # 위와 같은 목적의 느슨한 안전장치. FastAPI 추정 사용량
-          # (~300~500MB)에 여유를 얹은 값이며, 정밀 값은 실측 후 재조정 예정.
-
-```
 </details>
 
 # 7. CI(지속적 통합) 파이프라인 설계
@@ -1025,4 +939,119 @@ Hosted Runner
 
 </details>
 
-<details><summary><h3>nn</h3></summary>
+<details><summary><h3>7-5. CI 워크플로우</h3></summary>
+#### 1. FE
+
+- 브랜치
+    - dev를 둔다 — dev를 안둬서 main에 자주 합쳐지는 상황을 가정했을 때, 통합 검증이 안된 상태로 CDN에 배포된다면 리소스 낭비가 많아짐
+        
+        → dev를 두고 통합 검증을 하고 배포되는 식이 자원 낭비를 줄이는 구조
+        
+- workflows
+
+```bash
+name: Lookddack Frontend CI
+
+on:
+  pull_request:
+    branches: [ "develop", "hotfix" ]
+
+jobs:
+  test-and-build:
+    name: Frontend CI Pipeline
+    runs-on: ubuntu-24.04
+    # 프론트엔드 Dockerfile의 Base 이미지와 동일한 환경으로 설정
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+        # 최신 커밋 1개만 받아와 다운로드 속도와 디스크 공간을 최적화
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+        # 프로젝트에서 사용하는 pnpm 버전 지정
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'  
+        # pnpm 의존성을 GitHub 원격 스토리지에 자동 캐싱
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        # 의존성 설치 (캐시 활용)
+        
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+	      # TypeScript 타입 검사
+
+      - name: Run Lint
+        run: pnpm lint
+        # ESLint / Code Style 검사 (package.json에 lint 스크립트가 정의되어 있어야 함)
+
+      - name: Run Build
+        run: pnpm build
+        # Vite 빌드
+```
+
+- 왜 pnpm 사용했는지
+- cache 사용의 이유
+- run: pnpm install --frozen-lockfile 사용 근거
+- 타입 체크 & lint 검증 분리 이유
+
+#### 1. BE
+
+- JDK :
+    - 백엔드에서 아직 정해지지 않았으므로 JDK17로 가정
+
+```yaml
+name: Lookddack BE CI
+
+on:
+  pull_request:
+    branches: [ "develop", "hotfix" ]
+
+jobs:
+  test-and-build:
+    name: CI workflows
+    runs-on: ubuntu-24.04
+    # 백엔드 Dockerfile의 Base 이미지와 동일한 환경으로 설정
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 1
+        # 최신 커밋 1개만 받아와 다운로드 속도와 디스크 공간을 최적화합니다.
+
+      - name: Set up JDK
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a
+        with:
+          java-version: '17.0.19'
+          distribution: 'liberica'
+        # 추후 JDK 버전이 확정되면 변경
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
+        # Gradle을 따로 세팅하는 이유 : 원격 스토리지의 캐시 기능을 활용하여 build cache를 사용하기 위해서
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Test
+        env:
+          SPRING_PROFILES_ACTIVE: test
+        run: ./gradlew test --build-cache
+
+      - name: Run Build
+        run: ./gradlew build --build-cache -x test
+        
+    
+
+```
+</details>
