@@ -1,12 +1,12 @@
 # 1. CI(지속적 통합) 파이프라인 설계
 
-<details><summary><h3> 7-0. CI/CD의 필요성</h3></summary>
+<details><summary><h3> CI/CD의 필요성</h3></summary>
 
 룩딱은 스타트업 기업으로써 코드의 변경사항이 많다. 따라서 코드 통합 과정이 타 기업보다 더 많이 이루어진다. 따라서 CI/CD 환경을 구축하여 지속적으로 코드를 통합하고 품질을 개선하며 빠르게 배포하고자 한다.
 
 </details>
 
-<details><summary><h3>7-1. Self Hosted Runner vs Hosted Runner</h3></summary>
+<details><summary><h3> Self Hosted Runner vs Hosted Runner</h3></summary>
 
 룩딱은 이제 막 출시를 한 스타트업 기업이므로, 현재 상황에서는 비용을 최소화하는 것이 우선적인 과제이다.
 
@@ -187,11 +187,6 @@ jobs:
         # Vite 빌드
 ```
 
-- 왜 pnpm 사용했는지
-- cache 사용의 이유
-- run: pnpm install --frozen-lockfile 사용 근거
-- 타입 체크 & lint 검증 분리 이유
-
 #### 1. BE
 
 - JDK :
@@ -213,9 +208,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          fetch-depth: 1
-        # 최신 커밋 1개만 받아와 다운로드 속도와 디스크 공간을 최적화합니다.
 
       - name: Set up JDK
         uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a
