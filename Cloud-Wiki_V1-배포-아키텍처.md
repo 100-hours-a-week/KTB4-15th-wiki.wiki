@@ -806,6 +806,8 @@ DB를 RDS로 씀
 <li>모니터링 수준이 약함 → 로그만 확보하는 정도</li>
 </ol></body></html>
 
+<details><summary><h1>6. Docker-compose.yml</h1></summary>
+
 # 6. Docker-compose.yml
 
 ```yaml
@@ -892,3 +894,135 @@ services:
           # (~300~500MB)에 여유를 얹은 값이며, 정밀 값은 실측 후 재조정 예정.
 
 ```
+</details>
+
+# 7. CI(지속적 통합) 파이프라인 설계
+
+<details><summary><h3> 7-0. CI/CD의 필요성</h3></summary>
+
+룩딱은 스타트업 기업으로써 코드의 변경사항이 많다. 따라서 코드 통합 과정이 타 기업보다 더 많이 이루어진다. 따라서 CI/CD 환경을 구축하여 지속적으로 코드를 통합하고 품질을 개선하며 빠르게 배포하고자 한다.
+
+</details>
+
+<details><summary><h3>7-1. Self Hosted Runner vs Hosted Runner</h3></summary>
+
+룩딱은 이제 막 출시를 한 스타트업 기업이므로, 현재 상황에서는 비용을 최소화하는 것이 우선적인 과제이다.
+
+Self Hosted Runner
+
+- CI 환경이 항상 같은 서버에서 실행되기 때문에, 캐싱 등을 활용할 수 있어 빌드 시간이 단축된다.
+- Polling 방식을 이용해서 Github Code를 가져오면, Hosted Runner와 달리 외부에서 접근할 접근 포인트를 만들지 않아도 된다.
+- EC2 내에 별도로 CI/CD 도구를 설치 해야 하므로 EC2의 리소스를 사용해야 한다.
+- 유지보수를 직접 수행해야 한다.
+
+Hosted Runner
+
+- Github, GitLab 등에서 제공하는 CI/CD 러너이다.
+- 별도의 서버 구축이나 유지보수를 할 필요가 없다.
+- 항상 다른 독립적인 환경에서 진행되므로 배포 시 EC2 접속 등이 필요하다.
+- 항상 다른 독립적인 환경이기 때문에 이전 작업에 영향을 받지 않는다.
+
+위 사항을 고려하여 CI/CD 도구를 선택하도록 한다.
+
+</details>
+
+<details><summary><h3> 7-1. CI 도구</h3></summary>
+
+- 코드저장소 — github
+- 팀: 6명, 클라우드 담당 2명이 인프라+CI/CD 겸임
+- 배포 대상: EC2 1대, Docker Compose, ECR
+- 최종 산출물: Docker 이미지 (BE/AI 각각) → ECR push
+
+1. **Github actions**
+    
+    `비용` — ‘실행 시간’에 따라 과금
+    
+    - private repo Free 플랜 월 2,000분, artifact storage 500MB, cache storage repo당 10GB
+    - public repo는 무제한, 초과 시 분당 $0.006
+    
+    https://docs.github.com/en/billing/concepts/product-billing/github-actions
+    
+    https://docs.github.com/en/billing/reference/actions-runner-pricing
+    
+    → public repo 사용 예정. 별도의 요금 X
+    
+    `장점`
+    
+    - github와 일체 — git push, pr 날리기와 같은 행동과 연동되어 runner가 동작 → 별도 서버 필요X
+    - public repo 사용시 무료
+    - private이라고 해도, v1의 트래픽 수준에서는 요금 부과 안 될 정도
+    
+    `단점`
+    
+    - github 생태계에 제한되어 있음
+    
+2. **Gitlab CI/CD**
+    
+    저장소, 이슈 관리, 컨테이너 레지스트리, 파이프라인까지 관리해주는 종합 플랫폼
+    
+    `장점`
+    
+    - 컨테이너 레지스트리가 기본 내장돼 있어, GitLab만 쓴다면 ECR 없이도 이미지 저장 가능 — 이미 ECR 사용 예정. 의미X
+    
+    `단점`
+    
+    - github repo 쓰려면 저장소 이전 필요 — 관리지점 하나 추가
+    - 무료 한도 월 400분 — github actions보다 비용 발생 확률 높음
+        
+        https://about.gitlab.com/pricing/
+        
+
+3. **Jenkins**
+    
+    장점
+    
+    - 어떤 SCM·클라우드·빌드 환경과도 연동 가능 (플러그인 생태계가 압도적)
+    - 파이프라인 설계 자유도가 높음
+    
+    단점
+    
+    - 별도의 관리포인트 — 서버를 띄워놔야 함(추가 EC2 필요)
+    - 서버 보안, 패치, 업데이트 등 관리 포인트 추가
+
+4. **CircleCI**
+    - SaaS 서비스
+    - 고성능 도커 캐시 레이어를 사용한다.
+    - Github에 내장되지 않은 서드파티 CI이기 때문에 별도로 웹훅을 별도로 설정하여야 한다.
+    - 비용
+        - 월 6000분 무료
+        - 5명 사용자 제한 (웹 훅 메세지에 있는 개발자 계정 정보를 확인하고 5명까지만 제한하도록 함)
+    
+    → 우리팀은 6명의 개발자가 있기 때문에 적합하지 않음
+    
+5. **DroneCI**
+    - Self-hosted 서비스
+    - 파이프라인의 매 단계(빌드, 테스트, 배포)가 각각 독립된 Docker 컨테이너에서 동작
+    
+    → On-promise 유지보수 및 리소스 비용이 든다.
+
+</details>
+
+<details><summary><h3>7-4. 브랜치 구조</h3></summary>
+
+- 브랜치 구조
+    - FE
+        - main : 배포 브랜치
+        - develop : 배포 이전 개발된 코드를 병합하고 CI를 진행하는 브랜치
+        - feature : 기능을 개발하는 브랜치
+        - hotfix : 급하게 수정해야하는 버그를 고치는 브랜치
+        
+        → 룩딱은 QA를 진행할 인력이 없고 규모도 안되기 때문에, 따로 release 브랜치를 두지 않는다. 기능 개발 → develop → main 개발된 기능이 즉시 배포되도록 한다.
+        
+    - BE
+        - main : EC2 내의 BE Docker Container에 배포하는 브랜치
+        - 이하는 위와 동일
+        
+        →
+        
+    - AI
+        - main : EC2 내의 AI BE Docker Container에 배포하는 브랜치
+        - 이하는 위와 동일
+
+</details>
+
+<details><summary><h3>nn</h3></summary>
