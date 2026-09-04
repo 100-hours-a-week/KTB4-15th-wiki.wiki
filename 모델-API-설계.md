@@ -1,0 +1,1 @@
+[API 명세서](https://docs.google.com/spreadsheets/d/1YdbOJV-dArVgpkopkFan-Zb9h85m2N2_MvXofYRC5Wg/edit?gid=2042086698#gid=2042086698)
