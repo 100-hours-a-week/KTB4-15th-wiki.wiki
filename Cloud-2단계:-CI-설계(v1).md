@@ -176,7 +176,6 @@ jobs:
   test-and-build:
     name: Frontend CI Pipeline
     runs-on: ubuntu-24.04
-    # 프론트엔드 Dockerfile의 Base 이미지와 동일한 환경으로 설정
 
     steps:
       - name: Checkout code
