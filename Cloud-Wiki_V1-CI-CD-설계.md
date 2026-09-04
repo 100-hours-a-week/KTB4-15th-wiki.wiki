@@ -112,14 +112,14 @@ Hosted Runner
         - develop : 배포 이전 개발된 코드를 병합하고 CI를 진행하는 브랜치
         - feature : 기능을 개발하는 브랜치
         - hotfix : 급하게 수정해야하는 버그를 고치는 브랜치
-        
-        → 룩딱은 QA를 진행할 인력이 없고 규모도 안되기 때문에, 따로 release 브랜치를 두지 않는다. 기능 개발 → develop → main 개발된 기능이 즉시 배포되도록 한다.
-        
+
+        → dev를 둔다 — dev를 안둬서 main에 자주 합쳐지는 상황을 가정했을 때, 통합 검증이 안된 상태로 CDN에 배포된다면 리소스 낭비가 많아짐
+        → 룩딱은 QA를 진행할 인력이 없고 규모도 안되기 때문에, 따로 release 브랜치를 두지 않고, 기능 개발 → develop → main 개발된 기능이 즉시 배포되도록 한다.
+                
     - BE
         - main : EC2 내의 BE Docker Container에 배포하는 브랜치
         - 이하는 위와 동일
-        
-        →
+       
         
     - AI
         - main : EC2 내의 AI BE Docker Container에 배포하는 브랜치
