@@ -925,6 +925,9 @@ Hosted Runner
         - feature : 기능을 개발하는 브랜치
         - hotfix : 급하게 수정해야하는 버그를 고치는 브랜치
         
+        - develop 브랜치에 PR, hotfix 브랜치에 PR이 발생하면 CI가 수행되도록 한다.
+        - 기능이 합쳐지는 단위인 develop 브랜치에 PR이 발생하면 CI가 실행되도록 한다.
+        - CI가 매 작업마다 실행될 필요는 없으며 배포 이전 단계인 develop PR시 트리거 되는것이 적당하다.
         → 룩딱은 QA를 진행할 인력이 없고 규모도 안되기 때문에, 따로 release 브랜치를 두지 않는다. 기능 개발 → develop → main 개발된 기능이 즉시 배포되도록 한다.
         
     - BE
@@ -938,6 +941,10 @@ Hosted Runner
         - 이하는 위와 동일
 
 </details>
+
+<details><summary><h3>7-5. CI Trigger </h3></summary>
+
+<details><summary><h3>
 
 <details><summary><h3>7-5. CI 워크플로우</h3></summary>
 #### 1. FE
