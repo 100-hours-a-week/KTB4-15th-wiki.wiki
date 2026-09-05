@@ -155,9 +155,22 @@ develop을 둔다. develop 브랜치가 존재하지 않는다면 main에 자주
 
 <details><summary><h3>1-3. CI 워크플로우</h3></summary>
 
-#### 1. FE
+정적 코드 분석기를 사용하면 유지보수성이 향상된다. 하지만 CI 빌드 시간이 증가하며 정적 분석 서버를 별도로 구축하는 등 추가 인프라 리소스가 필요하다.
+현재 요구사항은 저비용으로 빠른 배포가 목적이므로 정적 코드 분석기는 사용하지 않는다.
 
-<details><summary> Workflow </summary>
+## 1. FE
+
+### Steps
+
+1. 소스코드 다운로드 (Checkout)
+2. pnpm 패키지 매니저 설치
+3. Node.js 런타임 구성 및 캐싱
+4. 의존성 모듈 설치
+5. TypeScript 타입 검사
+6. 코드 스타일 검사
+7. 프로덕션 빌드 검증
+
+<details><summary>FE Workflow </summary>
 
 ```yaml
 name: Lookddack Frontend CI
@@ -210,15 +223,28 @@ jobs:
 
 </details>
 
-#### 2. BE
+## 2. BE
 
-- JDK
-  - 백엔드에서 아직 확정되지 않았으므로 JDK 17로 가정한다.
+1. Docker 기반 빌드
+- 환경 완전 격리 및 동일성 보장
 
-<details><summary> Workflows </summary>
+2. JDK로 빌드
+- 빠른 빌드 속도
+
+#### 결론 : 1. Docker 기반 빌드 선택
+CI에서는 Runner의 JDK 환경으로 빌드, 테스트하고, CD에서는 별도의 Dockerfile로 이미지를 새로 빌드하면서 빌드 환경 설정 변경이라는 이유로 시스템이 영향을 받고 에러가 발생할 위험이 생긴다. 이렇게 된다면 JDK 환경이 바뀌었을 때 CI Runner의 환경도 변경하여야 한다. 속도 및 리소스 면에서도 분 단위의 차이 이기 때문에 Docker 기반 빌드를 선택한다.
+
+### Step
+
+1. 소스코드 다운로드 (Checkout)
+2. Docker Buildx 구성
+3. Docker 컨테이너 기반 빌드
+- Dockerfile을 멀티 스테이지 빌드 구조로 작성하여 빌드/테스트 단계를 빌드 단계에서 포함하도록 한 뒤 CI에서 수행되도록 함(target: builder 옵션)
+
+<details><summary>BE Workflows </summary>
 
 ```yaml
-name: Lookddack BE CI
+name: Lookddack BE CI (Docker-based)
 
 on:
   pull_request:
@@ -226,38 +252,71 @@ on:
 
 jobs:
   test-and-build:
-    name: CI workflows
+    name: Backend CI Pipeline (Docker)
     runs-on: ubuntu-24.04
-    # 백엔드 Dockerfile의 Base 이미지와 동일한 환경으로 설정
 
     steps:
+      # 1. 소스코드 다운로드
       - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        uses: actions/checkout@v4
 
-      - name: Set up JDK
-        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a
+      # 2. Docker Buildx 설정 (레이어 캐싱 지원)
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 3. Docker 레이어 캐싱 기반 빌드 및 테스트 실행
+      - name: Build and Test in Docker
+        uses: docker/build-push-action@v5
         with:
-          java-version: '17.0.19'
-          distribution: 'liberica'
-        # 추후 JDK 버전이 확정되면 변경
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92
-        # Gradle을 별도로 세팅하는 이유:
-        # 원격 스토리지 캐시 기능을 활용하여 build cache를 사용하기 위함
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Run Test
-        env:
-          SPRING_PROFILES_ACTIVE: test
-        run: ./gradlew test --build-cache
-
-      - name: Run Build
-        run: ./gradlew build --build-cache -x test
+          context: .
+          target: builder  # Dockerfile의 멀티 스테이지 중 빌드/테스트 단계만 실행
+          push: false      # CI 단계이므로 레지스트리 푸시는 하지 않음
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 ```
+</details>
 
+
+## 3. AI-BE
+
+### Steps
+1. 소스코드 다운로드 (Checkout)
+2. Docker Buildx 구성
+3. Docker 컨테이너 기반 빌드
+
+<details><summary>AI Workflows</summary>
+
+```yaml
+name: Lookddack AI-BE CI (Docker-based)
+
+on:
+  pull_request:
+    branches: [ "develop", "hotfix" ]
+
+jobs:
+  test-and-build:
+    name: AI Backend CI Pipeline
+    runs-on: ubuntu-24.04
+
+    steps:
+      # 1. 소스코드 다운로드
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Docker Buildx 설정 (레이어 캐싱 활용)
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 3. Docker 컨테이너 내에서 파이썬 의존성 설치, 코드 스타일 검사 및 테스트 실행
+      - name: Build and Test in Docker
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: builder  # Dockerfile 내 테스트/검증 스테이지까지 실행
+          push: false      # CI 단계이므로 레지스트리 푸시는 수행하지 않음
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+```
 </details>
 
 </details>
