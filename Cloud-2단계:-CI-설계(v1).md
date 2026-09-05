@@ -119,30 +119,37 @@ GitHub, GitLab 등에서 제공하는 CI/CD 러너이다.
 
    -> On-premise 유지보수 및 리소스 비용이 발생한다.
 
+#### 결론 : Github Action 선택
+
+1. 비용 절감: Public repository를 활용할 예정이므로 무료
+
+2. 운영 공수 최소화: Jenkins나 DroneCI처럼 별도의 Master/Worker EC2 서버를 구축하고 보안 패치나 업데이트를 관리할 필요가 없다.
+
+3. 팀 규모 제약 없음: CircleCI처럼 사용자 수 5명 제한에 걸려 계정을 우회하거나 추가 비용을 지불할 필요가 없다.
+
+4. 통합성: 기존 코드베이스와 PR, Commit 이벤트가 완벽히 연동되어 Webhook 등 복잡한 외부 연동 설정이 필요 없다.
+
 </details>
 
 <details><summary><h3>1-2. 브랜치 구조</h3></summary>
 
-1. **FE**
+## 1. 브랜치 전략
 
-   - main: 배포 브랜치
-   - dev: 배포 이전 개발된 코드를 병합하고 CI를 진행하는 브랜치
-   - feat: 기능 개발 브랜치
-   - hotfix: 긴급 수정이 필요한 버그를 처리하는 브랜치
+이름 | From | To | 주요 역할 및 설명 | 권한 및 운영 규칙
+-- | -- | -- | -- | --
+main | - | - | 실제 사용자에게 서비스되는 운영 코드 관리 | 직접 Push 금지, PR 필수, Pr Merge 시 배포된다.
+develop | main | main | 다음 배포를 위해 기능 개발을 통합하고 검증하는 개발 브랜치 | 직접 Push 금지, PR 및 CI 통과 필수
+feature/* | develop | develop | 단위 기능 개발 또는 작업 수행 | 작업 완료 후 PR 생성 및 develop으로 Merge 시 브랜치 삭제 권장
+hotfix/* | main | main, develop | 운영 환경(main)에서 발생한 긴급 버그 수정 | 수정 및 검증 완료 후 main과 develop 양쪽에 모두 Merge 및 브랜치 삭제
 
-   -> dev를 둔다. dev 없이 main에 자주 합쳐지는 상황을 가정하면, 통합 검증이 되지 않은 상태로 CDN에 배포되어 리소스 낭비가 발생할 수 있다.
+develop을 둔다. develop 브랜치가 존재하지 않는다면 main에 자주 합쳐져 Frontend는 S3, Backend는 Image 저장소 리소스 낭비가 발생할 수 있다.
 
-   -> 룩딱은 QA를 전담할 인력이 없고 규모도 크지 않으므로, 별도의 release 브랜치는 두지 않는다. 기능 개발 -> develop -> main 흐름으로 개발된 기능이 즉시 배포되도록 한다.
+## 2. 브랜치 별 CI 동작 시점
 
-2. **BE**
-
-   - main: EC2 내부 BE Docker Container에 배포하는 브랜치
-   - 이하는 FE와 동일
-
-3. **AI**
-
-   - main: EC2 내부 AI BE Docker Container에 배포하는 브랜치
-   - 이하는 FE와 동일
+1. feature/* -> develop (기능 개발)
+2. develop -> main (운영 서버 배포)
+3. hotfix -> main (긴급 수정)
+4. hotfix -> develop (긴급 수정)
 
 </details>
 
@@ -150,20 +157,7 @@ GitHub, GitLab 등에서 제공하는 CI/CD 러너이다.
 
 #### 1. FE
 
-AWS EC2 OS:
-
-- 26.04: 너무 최신 소프트웨어라 안정성 검증이 아직 충분하지 않다.
-- 24.04: 약 2년 동안 큰 문제 없이 검증된 버전이며, 보안 지원은 29.04까지 제공된다.
-- 22.04: 약 4년 전에 나온 안정성이 높은 검증된 버전이며, 보안 지원은 27.04까지 제공된다.
-
-보안 지원이 짧거나(22.04), 안정성 검증이 충분하지 않은(26.04) 다른 버전을 사용할 이유가 없으므로 24 버전을 선택한다.
-
-- 브랜치
-  - dev를 둔다. dev 없이 main에 자주 합쳐지는 상황을 가정하면, 통합 검증이 되지 않은 상태로 CDN에 배포되어 리소스 낭비가 발생할 수 있다.
-
-    -> dev를 두고 통합 검증을 거친 뒤 배포하는 방식이 자원 낭비를 줄이는 구조이다.
-
-- workflows
+<details><summary> Workflow </summary>
 
 ```yaml
 name: Lookddack Frontend CI
@@ -214,10 +208,14 @@ jobs:
         # Vite 빌드
 ```
 
+</details>
+
 #### 2. BE
 
 - JDK
   - 백엔드에서 아직 확정되지 않았으므로 JDK 17로 가정한다.
+
+<details><summary> Workflows </summary>
 
 ```yaml
 name: Lookddack BE CI
@@ -259,6 +257,8 @@ jobs:
       - name: Run Build
         run: ./gradlew build --build-cache -x test
 ```
+
+</details>
 
 </details>
 
