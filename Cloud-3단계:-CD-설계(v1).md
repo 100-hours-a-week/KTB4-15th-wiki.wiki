@@ -90,6 +90,9 @@ https://techoral.com/aws/aws-codedeploy-guide.html
 
 ### 3.2. FE 파이프라인
 
+
+이미지 빌드까지는 CI와 동일
+
 #### STEP
 
 1. 코드 checkout
@@ -257,6 +260,8 @@ jobs:
 ### 3.3. BE/AI-BE pipeline
 
 #### STEP
+
+이미지 빌드까지는 CI와 동일
 
 1. Checkout
 2. 태그 생성
