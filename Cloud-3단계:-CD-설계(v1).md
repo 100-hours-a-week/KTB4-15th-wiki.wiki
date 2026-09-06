@@ -1,4 +1,6 @@
-## 1. 배포 전략
+# CD 설계(v1)
+
+<details><summary><h1>1. 배포 전략</h1></summary>
 
 1. 메모리
     - 유휴 상태 합계: 약 1.3~2.1GB (OS+Docker 300~400MB, Spring 700MB~1.2GB, FastAPI 300~500MB)
@@ -24,7 +26,9 @@
 
 https://techoral.com/aws/aws-codedeploy-guide.html
 
-## 2. CD 실행 트리거
+</details>
+
+<details><summary><h1>2. CD 실행 트리거</h1></summary>
 
 1. CD 트리거 종류
     - main에 합칠 때 이미 develop에서 Main 으로 향하는 PR을 확인하고 Merge 버튼을 누를 것이므로 CD 수동 트리거는 필요하지 않다. 또한 hotfix/* 브랜치에서는  따라서 모든 CD는 자동 트리거 방식을 사용한다.
@@ -32,7 +36,10 @@ https://techoral.com/aws/aws-codedeploy-guide.html
     1. develop -> main (일반적인 배포)
     2. hotfix -> main (긴급 수정)
 
-## 3. CD Pipeline 설계
+</details>
+
+
+<details><summary><h1>3. CD Pipeline 설계</h1></summary>
 
 ### 3.1. 배포 보안 설계
 
@@ -508,7 +515,11 @@ exit 0
 
 - 배포 스크립트를 수행하다 timeout 정책 필요
 
-## 4. 배포 검증 및 Rollback 설계
+</details>
+
+
+<details><summary><h1>4. 배포 검증 및 Rollback 설계</h1></summary>
+
 
 ### 배포 검증
 
@@ -544,9 +555,14 @@ exit 0
 
 → FE는 S3 버저닝 기능 사용
 
-## 5. 현재 CD 구조의 한계
+</details>
+
+
+<details><summary><h1>5. 현재 CD 구조의 한계</h1></summary>
 
 1. 배포 중 순간적인 다운타임이 발생한다.
 2. EC2 내부에 존재하는 shell 스크립트에 배포 성공/실패 로직이 위임되어 있다.
 3. EC2를 스케일 아웃하여 여러 대의 인스턴스로 확장하기 어렵다.
 4. 배포 CD Workflows의 동작을 인프라 담당자가 지속적으로 확인하여야 한다.
+
+</details>
