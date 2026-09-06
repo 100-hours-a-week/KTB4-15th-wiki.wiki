@@ -3,7 +3,7 @@
 <details><summary><h1>1. 배포 전략</h1></summary>
 
 1. 메모리
-    - 유휴 상태 합계: 약 1.3~2.1GB (OS+Docker 300~400MB, Spring 700MB~1.2GB, FastAPI 300~500MB)
+    - 유휴 상태 합계: 약 1.3~2.1GB (OS+Docker 300-400MB, Spring 700MB-1.2GB, FastAPI 300-500MB)
     - t3.medium 총 메모리: 4GB → 유휴 시 여유분 1.9~2.7GB
     - blue/green을 가정했을 때 4GB 안에 들어갈 여유는 있음
 2. 라우팅 장비의 부재
@@ -15,7 +15,7 @@
     - 서비스 이용자 수가 크게 많지 않다.
     - 한국인 대상 국내 서비스이기 때문에, 저 트래픽 시간대가 명확하다.
 
-*→ 컴퓨팅 리소스는 무중단 배포를 진행하는데 여유가 있으나, 라우팅 어플리케이션을 추가로 설정해야 하며, 무중단 배포 시 고려해야할 점(DB 마이그레이션 등)은 추가 유지보수 대상이다. 또한 서비스 특성 상 중단배포 시 크게 서비스 퀄리티에 영향이 있지 않을 것이므로 **중단 배포를 진행**한다.*
+컴퓨팅 리소스는 무중단 배포를 진행하는데 여유가 있으나, 라우팅 어플리케이션을 추가로 설정해야 하며, 무중단 배포 시 고려해야할 점(DB 마이그레이션 등)은 추가 유지보수 대상이다. 또한 서비스 특성 상 중단배포 시 크게 서비스 퀄리티에 영향이 있지 않을 것이므로 **중단 배포를 진행**한다.
 
 **결론 — 중단 배포(in-place recreate) 채택 + 저트래픽 시간대 배포(hotfix 예외)**
 
@@ -51,7 +51,6 @@ https://techoral.com/aws/aws-codedeploy-guide.html
     | IAM User Access Key를 GitHub Secrets에 저장 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` 저장 | 설정이 쉬움 | 장기 키 유출 위험, 회수/교체 부담 | 낮음 |
     | IAM User 키 + AssumeRole | GitHub에는 낮은 권한 키 저장, 실제 작업은 Role assume | 직접 access key보다 권한 분리 가능 | 그래도 장기 키를 저장함 | 보통 |
     | GitHub OIDC + IAM Role | GitHub가 임시 토큰 발급, AWS STS가 임시 자격증명 발급 | 장기 키 저장 없음, 권한 최소화 가능, 현재 권장 방식 | 초기 설정이 조금 복잡 | 높음 |
-    | Self-hosted runner + EC2 IAM Role | EC2 runner에 IAM Role 부여 | AWS 안에서 돌면 인증 단순 | runner 서버 운영 필요, 우리가 Hosted Runner 쓰기로 한 결정과 충돌 | 낮음 |
     
     **결론 : GitHub에 AWS 장기 키를 저장하지 않는다. — OIDC 사용**
     
@@ -551,9 +550,11 @@ exit 0
 
 ### rollback 설계
 
-→ 배포 스크립트에 스크립트 실행 전에 현재 태그를 변수로 잡아두는 방식(BE/AI)
+BE/AI는 배포 전 기존 실행 버전을 백업해두고, 새 버전 배포 후 health check를 수행한다. 새 버전이 정상 응답하면 배포 성공으로 판단하고 백업 버전을 정리한다. 실패하면 새 버전을 내리고 백업해둔 기존 버전을 다시 실행한다.
 
-→ FE는 S3 버저닝 기능 사용
+FE는 S3 Versioning을 사용한다. 배포 후 실제 서비스 화면이 최신 빌드 결과를 바라보는지 확인하고, 실패하면 S3에 저장된 이전 `index.html` 버전을 복원한 뒤 CloudFront 캐시를 다시 갱신한다.
+
+따라서 현재 롤백은 “배포 직전 정상 상태로 되돌리는 구조”를 택한다.
 
 </details>
 
