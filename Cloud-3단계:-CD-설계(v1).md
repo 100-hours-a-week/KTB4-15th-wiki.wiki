@@ -101,6 +101,8 @@ https://techoral.com/aws/aws-codedeploy-guide.html
     
     - 배포 실패 시 `aws s3api copy-object`를 호출해 이전 `index.html` 버전으로 원복하고 무효화를 재실행합니다.
 
+<details><summary><h4> workflows </h4></summary>
+
 ```yaml
 name: Frontend CI/CD Pipeline
 
@@ -244,6 +246,8 @@ jobs:
           fi
 ```
 
+</details>
+
 ### 3.3. BE/AI-BE pipeline
 
 #### STEP
@@ -264,6 +268,8 @@ jobs:
         3. 특정 error code로 종료
     5. 다운로드 받은 이미지 및 컨테이너 리소스 삭제
     6. 성공 코드로 종료
+
+<details><summary><h4> workflows </h4></summary>
 
 ```yaml
 name: Backend CI/CD Pipeline
@@ -357,6 +363,8 @@ jobs:
 
 ```
 
+</details>
+
 ### 3.4. AI pipeline
 
 - BE와 구조 동일, 아래 부분만 다름
@@ -370,6 +378,10 @@ jobs:
 
 ### 3.5. 배포 스크립트(BE/AI 공용)
 
+#### Deploy.sh 를 사용하는 이유
+- 배포 로직이 GitHub Actions에 얽혀있지 않기 때문에, 배포 방식의 핵심 제어가 EC2 서버 환경에 격리됩니다.
+- CI/CD 파이프라인에 장애가 발생했거나, 급하게 EC2 내부에서 특정 이미지를 직접 배포해야 할 때가 있습니다. deploy.sh가 있다면, EC2에 SSH로 접속하거나 로컬에서 ./deploy-common.sh BE <ECR_IMAGE_URI> 단 한 줄만 실행하면 완벽히 동일한 백업/롤백 배포 로직을 수행할 수 있습니다.
+
 #### STEP
 
 1. 파라미터 입력 및 환경 설정
@@ -381,6 +393,9 @@ jobs:
     2. 에러 코드 종료
 6. 배포 성공 후 리소스 정리
 7. 성공 코드로 종료
+
+
+<details><summary><h4> deploy.sh </h4></summary>
 
 ```bash
 #!/bin/bash
@@ -488,6 +503,8 @@ docker image prune -f
 echo "=== 성공 코드로 종료 ==="
 exit 0
 ```
+
+</details>
 
 - 배포 스크립트를 수행하다 timeout 정책 필요
 
