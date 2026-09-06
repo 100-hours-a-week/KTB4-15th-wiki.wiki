@@ -323,8 +323,6 @@ jobs:
 
 <details><summary><h3>1-4. Docker Image 관리 전략</h3></summary>
 
-*1단계에서 정리한 부분과 겹치므로 간단히 정리한다.*
-
 - Registry: ECR
 - Repository 구성: BE/AI 각각 별도 저장소로 분리
 
