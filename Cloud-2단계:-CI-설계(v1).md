@@ -372,9 +372,31 @@ jobs:
 
 </details>
 
-### 피드백
+<details><summary><h3>1-5. 실패 처리 정책</h3></summary>
 
-- jar/docker file 분리: 적합한지 검토 필요. Ubuntu 환경에 따라 달라질 수 있으나, 현재는 감수 가능할 것으로 판단
-- repo별 브랜치 구조를 표로 정리
-- CI Trigger 개요 정리
-- 빠른 배포를 위해 포기한 것들(한계점) 정리
+1. **feat → dev(hotfix) PR 단계 — 빌드 테스트 실패**
+    - branch protection으로 머지 버튼 자체를 막음
+        
+        → 애자일하게 빠른 배포를 해야 하는 상황 + 인력이 적은데, CI 실패된 코드가 dev에 통합되게 되면 디버깅 및 복구에 많은 비용 소모(애초에 차단)
+        
+    - 영향 범위: PR 작성자 1명 — 담당해서 처리
+    - 새 커밋 push → `synchronize`로 CI 자동 재실행
+    - 알림: GitHub 기본값(PR trigger한 사람에게만 알림 가도록 설정)
+
+2. **dev → main PR**
+    - feat→dev와 동일하게 새 커밋으로 재검증
+    - dev는 여러 사람이 작업한 코드가 통합되어 있는 환경이므로, 해당 repo를 사용하고 있는 모든 파트 인원에게 알리는게 적절
+        - discord 알림 webhook 설정은 하지 않음 — 인원이 많지 않으므로 직접 알리는 방식 채택
+
+</details>
+
+<details><summary><h3>1-6. 현재 구조의 한계점</h3></summary>
+
+1. 빠르게 배포해야 하는 상황과 대치 — dev에 여러 feature가 쌓였다가 main으로 승격되는 구조는 feature가 많아질 경우, 하나의 feature만 문제가 생겨도 dev에 통합되지 못해 배포가 늦어질 수 있다.
+2. AI-BE 통합 검증의 부재
+    - CI가 개별 repo/build 단위의 검증에 머무르므로, FE-BE-AI 간 API 계약 변경을 사전에 완전히 보장하지 못한다.
+3. 테스트 코드 불확실 — 테스트 코드가 핵심 로직을 정확히 검증하는지 미정이기 때문에 CI flow자체가 불확실성을 가지고 있다.
+
+
+</details>
+
