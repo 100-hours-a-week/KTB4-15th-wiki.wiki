@@ -546,7 +546,7 @@ exit 0
 
 |  | 확인 대상 | 실제로 뭘 검증하는가 | 판정 시간 |
 | --- | --- | --- | --- |
-| BE `/actuator/health` | Spring Boot Actuator | DataSource(=RDS) 커넥션까지 자동 포함됨 — DataSource 빈이 있으면 `DataSourceHealthIndicator`가 실제 쿼리(`select 1` 등)로 연결을 확인한다. RDS 장애/설정 실수도 여기서 잡힘. | 최대 90초 (3초 간격 폴링) |
+| BE `/actuator/health` | Spring Boot Actuator | DataSource(=RDS) 커넥션까지 포함 — DataSourceHealthIndicator가 DB 커넥션 validation을 수행하므로, RDS 연결 실패, 잘못된 DB 설정, 네트워크 접근 실패 같은 기본 연결 문제를 배포 직후 감지할 수 있다. 단, DB 스키마 호환성이나 실제 비즈니스 API 동작까지 보장하지는 않는다. | 최대 90초 (3초 간격 폴링) |
 | AI `/health` | 설정 필요 |  | 최대 30초 |
 
 ### rollback 설계
