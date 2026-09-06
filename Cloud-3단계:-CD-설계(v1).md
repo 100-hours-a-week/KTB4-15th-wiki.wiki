@@ -546,7 +546,9 @@ exit 0
 |  | 확인 대상 | 실제로 뭘 검증하는가 | 판정 시간 |
 | --- | --- | --- | --- |
 | BE `/actuator/health` | Spring Boot Actuator | DataSource(=RDS) 커넥션까지 포함 — DataSourceHealthIndicator가 DB 커넥션 validation을 수행하므로, RDS 연결 실패, 잘못된 DB 설정, 네트워크 접근 실패 같은 기본 연결 문제를 배포 직후 감지할 수 있다. 단, DB 스키마 호환성이나 실제 비즈니스 API 동작까지 보장하지는 않는다. | 최대 90초 (3초 간격 폴링) |
-| AI `/health` | 설정 필요 |  | 최대 30초 |
+| AI `/health` | 설정 필요 |  |  |
+
+BE의 timeout은 90초로 고정한 값이 아니라, 실측 전 보수적 초기값이다. 배포 후 실제 기동 시간을 측정해 조정할 예정이며, 현재 문서에서는 “최대 90초”를 임시 상한으로 둔다.
 
 ### rollback 설계
 
