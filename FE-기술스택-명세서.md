@@ -53,7 +53,7 @@
 
 | 판단 기준 | JavaScript | TypeScript | 우리 서비스 판단 |
 | --- | --- | --- | --- |
-| 타입 안정성 | 동적 타입 언어이며 JSDoc 등으로 타입 정보를 보완할 수 있음 | 정적 타입 검사를 통해 개발 단계에서 타입 불일치 확인 가능 | Props, 상태, 함수, API 데이터 등 프론트엔드 전반의 타입 불일치를 개발 단계에서 확인할 수 있어 적합 |
+| 타입 안정성 | 동적 타입 언어이며 JSDoc 등으로 타입 정보를 보완할 수 있음 | 정적 타입 검사를 통해 개발 단계에서 타입 불일치 확인 가능 | AI 피팅 요청 상태, 상품·찜·알림 등 API 데이터를 UI 및 컴포넌트와 연결해 사용하므로 타입 안정성의 이점을 활용할 부분이 많음 |
 | API 데이터 구조 관리 | JSDoc 등으로 구조를 기술할 수 있으나 주석 기반의 별도 관리가 필요 | `type`, `interface` 등을 활용해 API Request/Response 타입 정의 가능 | Spring DTO와 대응되는 API Request/Response의 필드와 타입을 프론트 코드에서 정의하고 검사할 수 있어 적합 |
 | 변경 영향 파악 | 타입 시스템을 적극적으로 사용하지 않는 경우 데이터 구조 변경 시 관련 사용처를 직접 추적해야 할 수 있음 | 타입 변경 시 관련 사용처에서 발생하는 타입 오류를 통해 영향 범위 파악 가능 | API 필드, Props 등 타입 변경과 기능 확장 시 변경 영향을 파악하고 리팩터링하기에 유리 |
 | 개발 비용 | 별도의 타입 정의 없이 빠르게 작성 가능 | 타입 정의 및 관리 비용이 추가됨 | 초기 비용보다 개발 단계의 오류 확인과 유지보수 이점이 더 크다고 판단 |
@@ -338,14 +338,8 @@ Tailwind CSS도 요구사항을 충족할 수 있지만, 상태별 utility class
 
 ## 12. 최종 선정안
 
-LOOK DDAK 프론트엔드는 **TypeScript + React 19 + Vite**를 기반으로 구축하고 개발 실행 환경은 **Node.js 24 LTS + pnpm**으로 통일한다.
+LOOK DDAK 프론트엔드는 **TypeScript + React 19**를 기반으로 구축하고 개발 실행 환경은 **Node.js 24 LTS + pnpm**으로 통일한다.
 
 라우팅은 **TanStack Router**, 서버 상태는 **TanStack Query**를 사용한다. 일반 JSON API는 **ky**, AI 단방향 스트리밍은 **Fetch API + ReadableStream**으로 처리한다.
 
 복합 폼에는 **React Hook Form**, 폼·API 요청·응답 및 AI 이벤트의 런타임 검증에는 **Zod**를 사용한다. 스타일은 **SCSS Modules + CSS Variables**, 정적 분석과 포매팅은 **ESLint + Prettier**로 구성한다.
-
-[후속 도입 기술 스택 검토](https://app.notion.com/p/3cfb0c27c3648021a778fd3d9e04454b?pvs=21)
-
-- PL 미팅 문서
-
-[https://github.com/orgs/100-hours-a-week/projects/390/views/1?pane=issue&itemId=240026356&issue=100-hours-a-week|KTB4-15th-wiki|23](https://github.com/orgs/100-hours-a-week/projects/390/views/1?pane=issue&itemId=240026356&issue=100-hours-a-week%7CKTB4-15th-wiki%7C23)
