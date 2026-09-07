@@ -150,11 +150,7 @@ SWR 역시 캐싱, 재검증, mutation, 무한 로딩을 지원하므로 현재 
 적합하다고 판단했습니다.**
 
 따라서 반복되는 서버 상태 관리 로직을 줄이고 데이터 처리 방식을 통일하기
-위해 **TanStack Query를 선택했습니다.**
-
-실시간 AI 스트리밍이나 실시간 Push는 SSE/WebSocket/Streaming 등 별도의
-실시간 통신 방식으로 처리하고, TanStack Query는 주로 저장·조회되는 서버
-상태의 캐싱과 동기화에 사용합니다.
+위해 TanStack Query를 선택했습니다.
 
 ---
 
