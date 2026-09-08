@@ -280,9 +280,13 @@ FastAPI(Python/uvicorn) | 500MB
 </ul>
 </li>
 </ul>
-
+    
 </details>
-IAM/OIDC, ECR, RDS, S3+CloudFront, SSM, ACM, Route53(v1 기준)으로 구축된 전체 스택을 다시 만들어야 함 → 마이그레이션 비용이 큼
+
+
+### 3-1. 확장 설계 CSP
+
+> ”확장 설계 시, 현재의 CSP(AWS)에서 진행해도 괜찮은가?”
+> 
+1. 전환 비용이 큼 — IAM/OIDC, ECR, RDS, S3+CloudFront, SSM, ACM, Route53(v1 기준)으로 구축된 전체 스택을 다시 만들어야 함 → 마이그레이션 비용이 큼
 2. 현재 AWS를 사용하는 상황에서 v2에서 별도로 다른 CSP(GCP, Azure 등)로 전환해야할 ‘근거’가 없음 — 전환비용 아끼기
-
-</details>
