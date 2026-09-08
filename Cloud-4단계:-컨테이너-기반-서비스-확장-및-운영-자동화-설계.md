@@ -1,4 +1,6 @@
-<h2>1. 서비스 성장 상황 및 예상 Traffic 정의</h2>
+# 컨테이너 기반 서비스 확장 및 운영 자동화 설계
+
+<details><summary><h2>1. 서비스 성장 상황 및 예상 Traffic 정의</h2></summary>
 <h3>1-1. 성장 상황 가정</h3>
 <p>2026년 4월 기준 국내 패션 전문몰 앱 MAU</p>
 
@@ -123,8 +125,10 @@ https://www.peasy.nu/blog/session-duration-whats-good-for-ecommerce
 
 https://www.opensend.com/post/new-vs-returning-visitors-statistics-ecommerce
 
+</details>
 
-<h2>2. 기존 인프라의 한계</h2>
+
+<details><summary><h2>2. 기존 인프라의 한계</h2></summary>
 <p>기존 인프라는 t3.medium 인스턴스를 사용하여 백엔드를 서빙하고 있다. 또한 최대 병목지점인 DB의 경우 db.t3.micro 를 사용하고 있다.</p>
 
 종류 | 인스턴스 | vCPU | RAM
@@ -138,7 +142,6 @@ DB | t3.micro | 2 | 1GB
 
 1. 2vCPU
 2. RAM 1GB
-
 
 
 #### **2. 가용성 측정**
@@ -287,4 +290,5 @@ FastAPI(Python/uvicorn) | 500MB
 </ul>
 </li>
 </ul>
-<!-- notionvc: ab212b6a-dfe3-4b5d-8f6e-357aba0cc536 -->
+
+</details>
