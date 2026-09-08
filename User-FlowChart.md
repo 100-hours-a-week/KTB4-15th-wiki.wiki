@@ -75,7 +75,8 @@
 
 ## 6. 알림 확인
 
-<img width="762" height="882" alt="image" src="https://github.com/user-attachments/assets/cb002ab1-3afb-468b-bbce-4230a0036fec" />
+<img width="762" height="882" alt="image" src="https://github.com/user-attachments/assets/af7327a2-8427-4a12-8b68-2d3cae0fc336" />
+
 
 사용자가 상단의 알림 아이콘을 선택하면 알림 목록을 불러옵니다. 알림이 없다면 빈 상태를 표시하고, 알림이 있으면 가격 하락, 가상 피팅 생성 완료 및 생성 실패 알림을 목록으로 제공합니다. 사용자는 `모두 읽음`을 선택하여 전체 알림을 읽음 상태로 변경할 수 있습니다.
 
