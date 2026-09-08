@@ -16,7 +16,7 @@
 
 ---
 
-## 1. 서비스 진입 및 로그인·회원가입
+## 1. 서비스 진입 및 로그인·회원가입·기본정보
 
 <img width="1092" height="822" alt="image" src="https://github.com/user-attachments/assets/d74cad80-f1f5-4674-a900-7a46cf07d1ec" />
 
