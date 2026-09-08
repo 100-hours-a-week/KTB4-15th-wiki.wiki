@@ -85,7 +85,8 @@
 
 ## 7. 마이페이지 및 계정 관리
 
-<img width="1452" height="752" alt="image" src="https://github.com/user-attachments/assets/1f7848b0-dbb7-443b-8cc1-9ba73ced5266" />
+<img width="2032" height="805" alt="image" src="https://github.com/user-attachments/assets/3fab4fd5-17e0-469d-a9dc-66f8652ef2f4" />
+
 
 사용자는 마이페이지에서 회원정보와 전신사진을 수정하고 가격 알림 설정을 관리할 수 있으며 저장한 가상 피팅 목록을 확인할 수 있습니다. 회원정보 수정 화면에는 기존 이름, 키, 몸무게, 나이와 전신사진을 표시합니다. 수정한 입력값이 유효한 경우에만 저장하며, 조건을 충족하지 못하면 항목별 오류를 안내하고 수정 화면을 유지합니다. 전신사진을 변경하는 경우에도 사진 등록 조건을 확인하고 미충족 사유를 표시합니다.
 
