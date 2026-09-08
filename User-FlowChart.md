@@ -29,7 +29,7 @@
 
 ## 2. AI 채팅 추천
 
-<img width="932" height="1032" alt="image" src="https://github.com/user-attachments/assets/a032cd71-9b6a-4f53-ba4c-1f6e4a9c3b78" />
+<img width="932" height="1032" alt="image" src="https://github.com/user-attachments/assets/ab53eef9-5428-4db5-9e22-65ee606da92f" />
 
 사용자는 AI 채팅 홈에서 추천 조건을 직접 입력하거나 `예시로 시작하기` 문구를 선택하여 추천을 시작합니다. AI는 사용자의 요청에서 추천 조건이 충분한지 확인하고, 필요한 정보가 부족하면 추가 질문을 제공합니다. 사용자의 답변이 반영되어 조건이 충분해지면 추천 상품 카드를 표시합니다.
 
@@ -43,7 +43,7 @@
 
 ## 3. AI 가상 피팅
 
-<img width="1227" height="1761" alt="image" src="https://github.com/user-attachments/assets/87417106-9629-478c-a871-30e41a1450a0" />
+<img width="1227" height="1761" alt="image" src="https://github.com/user-attachments/assets/9dbe85d0-6676-4f6a-9ba6-72dc7ee70847" />
 
 사용자는 네비게이션 바의 피팅을 선택하거나 AI 추천 결과에서 `피팅하러 가기`를 선택해 AI 가상 피팅 화면으로 진입합니다. 화면에는 기본 정보에 등록된 전신사진과 피팅용 목록에 추가한 상품을 표시합니다. 사용자는 기존 전신사진을 유지하거나 변경할 수 있으며, 변경한 사진이 등록 조건을 충족하지 못하면 미충족 사유를 확인하고 다시 등록합니다.
 
