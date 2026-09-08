@@ -282,3 +282,33 @@ FastAPI(Python/uvicorn) | 500MB
 </ul>
 
 </details>
+
+
+## 3. Scale-Up / Scale-Out 비교 및 선택 근거
+
+- 가이드라인
+    
+    현재 문제를 해결하기 위해 먼저 Scale-Up과 Scale-Out을 비교합니다.
+    
+    다음 관점에서 비교해볼 수 있습니다.
+    
+    - 예상 트래픽 증가 폭
+    - 확장 가능한 최대 범위
+    - 비용
+    - 장애 영향 범위
+    - 확장 및 축소 속도
+    - 운영 복잡도
+    
+    현재 단계에서도 Scale-Up으로 충분하다면 그 판단 또한 가능합니다.
+    
+    다만 서비스가 계속 성장한다고 가정했을 때 **언제부터 Scale-Out이 필요해지는지**를 함께 설명해주세요.
+    
+
+<details><summary><h3>3-1. 확장 설계 CSP</h3></summary>
+
+> ”확장 설계 시, 현재의 CSP(AWS)에서 진행해도 괜찮은가?”
+> 
+1. 전환 비용이 큼 — IAM/OIDC, ECR, RDS, S3+CloudFront, SSM, ACM, Route53(v1 기준)으로 구축된 전체 스택을 다시 만들어야 함 → 마이그레이션 비용이 큼
+2. 현재 AWS를 사용하는 상황에서 v2에서 별도로 다른 CSP(GCP, Azure 등)로 전환해야할 ‘근거’가 없음 — 전환비용 아끼기
+
+</details>
