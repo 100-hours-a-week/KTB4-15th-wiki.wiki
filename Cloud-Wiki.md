@@ -4,3 +4,5 @@
 ## [2단계: CI 설계(v1)](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/Cloud-2%EB%8B%A8%EA%B3%84:-CI-%EC%84%A4%EA%B3%84(v1))
 
 ## [3단계: CD 설계(v1)](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/Cloud-3%EB%8B%A8%EA%B3%84:-CD-%EC%84%A4%EA%B3%84(v1))
+
+## [4단계: 컨테이너 기반 서비스 확장 및 운영 자동화 설계(v2)](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/Cloud-3%EB%8B%A8%EA%B3%84:-CD-%EC%84%A4%EA%B3%84(v1))
