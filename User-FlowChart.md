@@ -29,7 +29,7 @@
 
 ## 2. AI 채팅 추천
 
-<img width="932" height="1032" alt="image" src="https://github.com/user-attachments/assets/cab557f7-cf8b-406d-ba02-4ef5e8a3845a" />
+<img width="932" height="1032" alt="image" src="https://github.com/user-attachments/assets/a032cd71-9b6a-4f53-ba4c-1f6e4a9c3b78" />
 
 사용자는 AI 채팅 홈에서 추천 조건을 직접 입력하거나 `예시로 시작하기` 문구를 선택하여 추천을 시작합니다. AI는 사용자의 요청에서 추천 조건이 충분한지 확인하고, 필요한 정보가 부족하면 추가 질문을 제공합니다. 사용자의 답변이 반영되어 조건이 충분해지면 추천 상품 카드를 표시합니다.
 
