@@ -65,7 +65,7 @@
 
 ## 5. 랭킹
 
-<img width="772" height="832" alt="image" src="https://github.com/user-attachments/assets/db70ee85-a201-442d-923c-3874dca44f77" />
+<img width="772" height="832" alt="image" src="https://github.com/user-attachments/assets/f7cb9b34-e70b-4466-ab01-296293d105f9" />
 
 사용자는 네비게이션 바의 랭킹을 선택하여 인기 상품을 탐색합니다. 랭킹 화면에서는 찜 수 기준과 조회수 기준을 선택할 수 있으며, 선택한 기준에 따라 상품 순위와 상품 정보를 표시합니다. 사용자가 랭킹의 상품을 선택하면 상품을 확인할 수 있는 화면 또는 외부 판매처로 이동합니다.
 
