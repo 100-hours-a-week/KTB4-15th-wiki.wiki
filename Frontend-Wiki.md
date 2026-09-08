@@ -19,7 +19,7 @@
 
 
 ## 요구사항 명세서
-> - [요구사항 명세서](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/%EC%9A%94%EA%B5%AC-%EC%82%AC%ED%95%AD-%EC%A0%95%EC%9D%98%EC%84%9C)
+> - [요구사항 명세서](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/%EC%9A%94%EA%B5%AC-%EC%82%AC%ED%95%AD-%EB%AA%85%EC%84%B8%EC%84%9C)
 
 ## 기술 스택 명세서
 > - [FE 기술 스택 명세서](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/FE-%EA%B8%B0%EC%88%A0%EC%8A%A4%ED%83%9D-%EB%AA%85%EC%84%B8%EC%84%9C)
