@@ -293,7 +293,7 @@ FastAPI(Python/uvicorn) | 500MB
 2. 현재 AWS를 사용하는 상황에서 v2에서 별도로 다른 CSP(GCP, Azure 등)로 전환해야할 ‘근거’가 없음 — 전환비용 아끼기
 </details>
 
-<details><summary><h3>3.2. Scale-Out vs Scale-Up</h4></summary>
+<details><summary><h3>3.2. ScaleOut</h4></summary>
 
 ### 현재 서비스에서 중시해야할 점
 
@@ -340,5 +340,63 @@ Scale-Up(단일 인스턴스 사양 증대) 방식은 위 세 가지 요구사�
 Scale-Out은 인스턴스를 여러 대로 분산시켜 일부 장애 시에도 나머지가 트래픽을 흡수해 가용성을 확보하고, 오토스케일링으로 Peak/평시 트래픽 변화에 맞춰 인스턴스 수를 유동적으로 조절해 비용을 최적화하며, 수평 확장이 가능해 향후 지속적인 DAU 성장에도 대응할 수 있습니다.
 
 </details>
+
+</details>
+
+<details><summary><h2>4. BE EC2 인스턴스 변경</h2></summary>
+
+패밀리 | 접두사 | vCPU : RAM 비율 | 주요 특징
+-- | -- | -- | --
+버스터블 | T | 1 : 2~ 4 | 기본 CPU 성능을 제공하며, 필요 시 크레딧을 소모하여 CPU 성능을 버스팅함
+범용 | M | 1 : 4 | CPU, 메모리, 네트워크가 1:4 비율로 가장 균형 잡힌 고정 성능 제공
+컴퓨팅 최적화 | C | 1 : 2 | vCPU 성능 및 클럭 속도가 높음. 단위 vCPU당 비용 대비 컴퓨팅 성능 우수
+메모리 최적화 | R, X | 1 : 8 이상 | vCPU 대비 대용량 RAM 제공
+스토리지 최적화 | I, D | 높은 NVMe/HDD | 초저지연, 높은 IOPS의 로컬 NVMe SSD 또는 대용량 HDD 제공
+가속 컴퓨팅 | G, P, Inf | GPU / NPU | NVIDIA GPU나 AWS 전용 AI 칩셋(Trainium/Inferentia) 탑재
+
+<h4><strong>인스턴스 채택</strong></h4>
+<ul>
+<li>서비스의 한계 지점을 분석해 보았을 때, CPU 대비 메모리 한계 비는 <strong>24 RPS : 2390 RPS = 약 1 : 100</strong> 비율이다.(이미지 관련 처리 요청의 비율 : 10%)</li>
+<li>이미지 관련 트래픽이 2배로 증가한다고 하더라도 (1:50) RAM 보다는 CPU가 병목이 일어난다.</li>
+<li>따라서 C 계열 인스턴스를 사용하고자 한다.</li>
+<li>C 계열 인스턴스를 사용하면 기존 t계열 인스턴스와 달리 CPU Baseline(기준 성능)이나 크레딧 등이 사라진다. 따라서 제 성능을 발휘할 수 있다. → 기존 20%로 계산한 RPS를 100%로 변경하여야한다.</li>
+<li>따라서 같은 리소스더라도, 인스턴스 타입만 교체했을 경우에도 성능이 크게 향상된다.
+<ul>
+<li><strong>기존 24RPS</strong> (20% Base line T 계열 인스턴스) → <strong>120RPS</strong> (100% 고정 성능 보장)</li>
+</ul>
+</li>
+</ul>
+<h4>아키텍처 채택</h4>
+<h4>ARM</h4>
+<ul>
+<li>동일 스펙의 Intel/AMD 계열보다 가격이 저렴하고 성능이 동일하거나 더 우위에 있다.
+<ul>
+<li><a href="https://tech-insider.org/aws-graviton-vs-intel-amd-2026/"><a href="https://tech-insider.org/aws-graviton-vs-intel-amd-2026">https://tech-insider.org/aws-graviton-vs-intel-amd-2026</a></a></li>
+</ul>
+</li>
+<li>기존 x86 바이너리/라이브러리와의 호환성을 고려하여야 한다.</li>
+</ul>
+<h4>X86(AMD)</h4>
+<ul>
+<li>레거시 라이브러리나 코드에서 호환성이 문제되지 않는다.</li>
+</ul>
+<p>→ 현재 룩딱에서 사용하는 라이브러리를 살펴보았을 때, ARM에서 호환성이 문제되는 경우는 없다. 비용과 성능 면에서 X86 아키텍처보다 우수하다. 또한 ARM 아키텍처를 사용할 때 제한되는 n(네트워크), flex(가성비), d(SSD) 등은 현재 서비스의 특성에서 필요 없다. 따라서 <strong>ARM(g)프로세서를 사용</strong>한다.</p>
+<p>현재 상황에서 1vCPU 당 수용할 수 있는 RPS는 C계열 인스턴스 기준 <strong>120RPS</strong> 이다.</p>
+<p>V2에서 서비스가 성장하여 <strong>평균 RPS : 96, Peak RPS : 672</strong> 를 계산했을 때 트래픽을 견딜 수 있는 vCPU의 개수는 7.3이다.</p>
+
+인스턴스 이름 | vCPU | RAM | Network 성능 | 스토리지 | 시간당 비용($)
+-- | -- | -- | -- | -- | --
+c8g.medium | 1 | 4 GiB | Up to 12.5 Gigabit | EBS only | 0.04488
+c8g.large | 2 | 4 GiB | Up to 12.5 Gigabit | EBS only | 0.08976
+c8g.xlarge | 4 | 8 GiB | Up to 12.5 Gigabit | EBS only | 0.17952
+c8g.2xlarge | 8 | 16 GiB | Up to 15 Gigabit | EBS only | 0.35904
+c8g.4xlarge | 16 | 32 GiB | Up to 15 Gigabit | EBS only | 0.71808
+
+</details>
+
+
+<details><summary><h2>5. DB 인스턴스 채택</h2></summary>
+
+
 
 </details>
