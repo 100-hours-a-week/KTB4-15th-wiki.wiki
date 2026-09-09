@@ -43,11 +43,10 @@ flowchart TB
             R1[추천 요청 수신]
             R2[추천 조건 / 사용자 취향 분석]
             R3[Vector DB 검색]
-            R4[AI Product RDB 조회 / 필터링]
-            R5[최종 상품 선정]
-            R6[추천 이유 구성]
+            R4[최종 상품 선정]
+            R5[추천 이유 구성]
 
-            R1 --> R2 --> R3 --> R4 --> R5 --> R6
+            R1 --> R2 --> R3 --> R4 --> R5
         end
 
         subgraph IMG["Image Processing Pipeline"]
@@ -168,12 +167,13 @@ flowchart LR
     C[상품 검색 조건 구성]
     D[검색 Query 구성]
     E[Query Embedding 생성]
-    F[Vector DB<br/>유사 상품 검색]
-    G[AI Product RDB<br/>Metadata 필터링]
+    F[Vector DB<br/>Metadata Filter 적용]
+    G[Vector DB<br/>유사 상품 검색]
     H[최종 추천 상품 선정]
-    I[상품 정보 / 추천 이유 반환]
+    I[AI Product RDB<br/>상품 상세정보 조회]
+    J[추천 결과 반환]
 
-    A --> B --> C --> D --> E --> F --> G --> H --> I
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ```
 
 ### 단계별 역할
@@ -184,12 +184,16 @@ flowchart LR
 | 검색 조건 구성 | 이전 조건과 현재 사용자의 입력을 조합한다. |
 | 검색 Query 구성 | 사용자 조건을 바탕으로 의미 기반 상품 검색에 사용할 검색 문장을 구성한다. |
 | Query Embedding 생성 | 구성한 검색 문장을 embedding하여 Vector DB 유사도 검색에 사용할 query vector를 생성한다. |
-| Vector DB 검색 | 의미적으로 유사한 상품 후보를 검색한다. |
-| Metadata 필터링 | 색상, 카테고리, 가격, 품절 상태 등 명확한 조건을 적용한다. |
-| 최종 상품 선정 | 필터링 결과를 바탕으로 최종 추천 상품을 결정한다. |
-| 결과 반환 | 상품 ID 및 필요한 추천 설명을 Backend에 전달한다. |
+| Metadata Filter 적용 | 색상, 카테고리, 가격, 품절 상태 등 명확한 조건을 Vector DB의 metadata filter로 적용한다. |
+| Vector DB 검색 | query vector와 metadata filter를 함께 사용하여 조건에 맞는 유사 상품을 검색한다. |
+| 최종 상품 선정 | Vector DB 검색 결과를 바탕으로 최종 추천 상품을 결정한다. |
+| 상품 상세정보 조회 | 최종 선정된 상품의 `product_id`를 기준으로 AI Product RDB에서 상품명, 색상, 가격, 이미지 등의 상세정보를 조회한다. |
+| 결과 반환 | 상품 ID와 함께 상품명, 색상, 가격, 이미지 등 추천 상품 정보와 추천 이유를 Backend에 전달한다. |
 
-Vector DB의 의미 기반 검색과 AI Product RDB의 조건 기반 필터링을 함께 사용함으로써, 의미적으로 유사하지만 사용자의 명시적인 조건에 맞지 않는 상품을 제거할 수 있다.
+> 구성한 검색 Query를 embedding하여 query vector를 생성하고,\
+색상·카테고리·가격·품절 상태 등의 조건을 Vector DB의 metadata filter로 적용한다.\
+이후 조건에 맞는 유사 상품을 검색하여 최종 추천 상품을 선정하고,\
+선정된 상품의 product_id를 기준으로 AI Product RDB에서 상품명, 색상, 가격, 이미지 등의 상세정보를 조회해 Backend에 함께 반환한다.
 
 ### B. 최근 찜 상품 기반 개인화 추천
 
@@ -241,12 +245,10 @@ flowchart TB
 | 후보 후처리 | 이미 찜한 상품과 중복 상품을 제외한다. |
 | 최종 추천 상품 선정 | 사용자에게 제공할 추천 상품을 결정한다. |
 | LLM 추천 이유 생성 | 사용자 취향과 추천 상품의 특징을 비교하여 개인화된 추천 이유를 생성한다. |
-| 결과 반환 | 상품 ID와 개인화 추천 이유를 Backend에 전달한다. |
+| 결과 반환 | 상품 ID와 함께 상품명, 색상, 가격, 이미지 등 추천 상품 정보와 추천 이유를 Backend에 전달한다. |
 
-이 구조에서는 검색 자체와 설명 생성을 분리한다.
-
-상품 탐색은 Vector DB와 RDB가 담당하고, LLM은 사용자의 취향과 상품 간의 관계를 자연어로 설명하는 역할을 담당한다.
-
+> 이 구조에서는 검색 자체와 설명 생성을 분리한다.\
+상품 탐색은 Vector DB와 RDB가 담당하고, LLM은 사용자의 취향과 상품 간의 관계를 자연어로 설명하는 역할을 담당한다.\
 이를 통해 LLM만으로 상품을 직접 선택하는 것보다 실제 서비스의 상품 데이터 범위 안에서 추천 결과를 제어할 수 있다.
 
 ---
@@ -286,7 +288,7 @@ flowchart LR
 사용자 전신 이미지가 검증 기준을 충족하지 못하면 AI Server는 검증 실패 여부와 실패 이유를 Backend에 반환한다.\
 Backend는 해당 결과를 Frontend에 전달하고, 사용자는 실패 사유를 확인한 뒤 새로운 이미지를 업로드할 수 있다.\
 새로운 이미지가 업로드되면 Backend는 동일한 이미지 검증 API를 다시 호출하며, AI Server는 새로운 요청으로 이미지 검증 과정을 처음부터 수행한다.\
-검증 실패의 원인이 전신 미포함, 다중 인물, 낮은 밝기 등 입력 이미지 자체의 조건에 있기 때문에 사용자가 조건을 보완한 새로운 이미지를 제출하는 것이 필요하기 때문이다.
+검증 실패의 원인이 전신 미포함, 다중 인물 등 입력 이미지 자체의 조건에 있기 때문에 사용자가 조건을 보완한 새로운 이미지를 제출하는 것이 필요하기 때문이다.
 
 ### 검증 대상
 
@@ -295,7 +297,6 @@ Backend는 해당 결과를 Frontend에 전달하고, 사용자는 실패 사유
 - 전신이 이미지에 충분히 포함되어 있는지
 - 팔과 다리를 식별할 수 있는지
 - 한 명의 인물만 존재하는지
-- 이미지가 지나치게 어둡지 않은지
 
 검증이 성공하면 가상피팅 모델에서 사용하기 위한 이미지 전처리를 수행한다.
 
@@ -309,7 +310,7 @@ flowchart LR
     A[상품 이미지 입력]
     B[상품 이미지 검증]
     C[이미지 처리 / 전처리]
-    D[검증 완료 데이터 구성]
+    D[검증 완료 / 데이터 구성]
     E[(AI Product RDB 저장)]
 
     A --> B --> C --> D --> E
@@ -324,13 +325,9 @@ flowchart LR
 
 ## 3.4 이미지 생성 서비스 - Virtual Fitting Pipeline
 
-Virtual Fitting은 본 서비스에서 가장 명확한 멀티스텝 AI 파이프라인에 해당한다.
-
 가상피팅은 단순히 이미지 생성 모델을 호출하는 것으로 끝나지 않고,
 
-**상품 데이터 조회 → 입력 구성 → 가상피팅 모델 실행 → LLM 결과 생성 → 결과 결합**
-
-단계가 필요하다.
+**상품 데이터 조회 → 입력 구성 → 가상피팅 모델 실행 → 결과 이미지 생성 → 결과 이미지 기반 LLM 코디명·코멘트 생성 → 최종 결과 구성** 단계가 필요하다.
 
 또한 v2부터는 장시간 모델 실행에 대응하기 위해 비동기 처리 단계가 추가된다.
 
@@ -345,7 +342,7 @@ flowchart LR
     D[모델 입력 구성]
     E[가상피팅 모델 실행]
     F[가상피팅 이미지 생성]
-    G[LLM 코디명 /<br/>코멘트 생성]
+    G[결과 이미지 기반<br/>LLM 코디명 / 코멘트 생성]
     H[최종 결과 구성]
 
     A --> B --> C --> D --> E --> F --> G --> H
@@ -360,7 +357,7 @@ flowchart LR
 | 상의/하의 구분 | `main_category`를 이용해 상품을 TOP/BOTTOM으로 구분한다. |
 | 입력 구성 | 사용자 전신 이미지와 상품 이미지를 가상피팅 모델의 입력 형식으로 구성한다. |
 | 모델 실행 | Runware를 이용하여 가상피팅 이미지를 생성한다. |
-| LLM 결과 생성 | 사용자에게 제공할 `llm_title`, `llm_comment`를 생성한다. |
+| LLM 결과 생성 | 가상피팅 완료 이미지를 LLM 입력에 포함하여 결과 이미지에 어울리는 `llm_title`, `llm_comment`를 생성한다. |
 | 결과 구성 | 생성 이미지와 LLM 결과를 하나의 서비스 결과로 구성한다. |
 
 ### 버전별 가상피팅 파이프라인
@@ -378,8 +375,8 @@ flowchart TB
 
     subgraph V1["v1"]
         V1A[Runware 동기 호출]
-        V1B[결과 대기]
-        V1C[LLM 결과 생성]
+        V1B[가상피팅 결과 이미지 생성]
+        V1C[결과 이미지 기반<br/>LLM 결과 생성]
         V1D[HTTP Response]
 
         V1A --> V1B --> V1C --> V1D
@@ -390,11 +387,13 @@ flowchart TB
         V2B{비동기 실행 성공?}
         V2C[Webhook 결과 수신]
         V2D[Runware 동기 fallback]
-        V2E[최종 결과 구성]
+        V2E[결과 이미지 기반<br/>LLM 결과 생성]
+        V2F[최종 결과 구성]
 
         V2A --> V2B
         V2B -->|성공| V2C --> V2E
         V2B -->|실패| V2D --> V2E
+        V2E --> V2F
     end
 
     subgraph V3["v3"]
@@ -402,11 +401,13 @@ flowchart TB
         V3B{비동기 실행 성공?}
         V3C[Webhook 결과 수신]
         V3D[로컬 IDM-VTON fallback]
-        V3E[최종 결과 구성]
+        V3E[결과 이미지 기반<br/>LLM 결과 생성]
+        V3F[최종 결과 구성]
 
         V3A --> V3B
         V3B -->|성공| V3C --> V3E
         V3B -->|실패| V3D --> V3E
+        V3E --> V3F
     end
 ```
 
@@ -433,39 +434,34 @@ v2와 v3의 가상피팅에서는 최초 요청과 결과 생성 시점이 서�
 
 ```mermaid
 sequenceDiagram
-
     participant BE as Backend
-    participant FIT as Virtual Fitting
+    participant AI as AI Server
     participant RUN as Runware
-    participant RESULT as Webhook / Result
+    participant LLM as LLM
 
-    BE->>FIT: 비동기 가상피팅 요청
-    FIT->>FIT: 상품 정보 조회 / 입력 구성
+    BE->>AI: 비동기 가상피팅 요청
 
-    FIT->>RUN: 비동기 이미지 생성 요청
-    RUN-->>FIT: taskUUID
+    AI->>AI: 상품 정보 조회 / 입력 구성
+    AI->>RUN: 가상피팅 요청
+    RUN-->>AI: taskUUID
 
-    FIT->>FIT: fitting_id ↔ taskUUID 매핑
-    FIT-->>BE: 요청 접수
+    AI->>AI: fitting_id ↔ taskUUID 매핑
+    AI-->>BE: PROCESSING 상태 반환
 
-    par 가상피팅 생성
-        RUN->>RUN: 이미지 생성
-    and LLM 처리
-        FIT->>FIT: llm_title / llm_comment 생성
-        FIT->>RESULT: LLM 결과 전달
-    end
+    RUN-->>AI: 가상피팅 완료 Webhook
+    AI->>AI: taskUUID로 fitting_id 조회
 
-    RUN-->>RESULT: 완료 Webhook
+    AI->>LLM: 완료된 가상피팅 이미지 전달
+    LLM-->>AI: llm_title / llm_comment
 
-    RESULT->>RESULT: taskUUID로 fitting_id 조회
-    RESULT->>RESULT: 성공 / 실패 상태 처리
-    RESULT->>RESULT: 결과 이미지 + LLM 결과 결합
-    RESULT->>BE: callback_url로 최종 결과 전달
+    AI->>AI: 최종 결과 구성
+
+    AI-->>BE: 최종 결과 Webhook
 ```
 
-비동기 가상피팅에서는 이미지 생성과 LLM 결과 생성을 가능한 범위에서 병렬로 처리한다.
+비동기 가상피팅에서는 먼저 가상피팅 이미지 생성을 완료한 뒤, 완료된 결과 이미지를 기반으로 `llm_title`, `llm_comment`를 생성한다.
 
-가상피팅 이미지가 생성되는 동안 `llm_title`, `llm_comment`를 미리 생성하여 추가적인 대기시간을 줄이고, 이미지 생성이 완료되면 Webhook / Result Module에서 두 결과를 결합한다.
+Runware의 완료 Webhook / Result Module이 taskUUID를 기준으로 해당 가상피팅 요청을 확인하고, 해당 이미지를 LLM에 전달하여 코디명과 코멘트를 생성한 뒤 최종 결과를 구성한다.
 
 또한 Webhook이 중복 전달되거나 Backend Callback에 일시적인 오류가 발생할 수 있으므로 다음 처리도 포함한다.
 
@@ -482,10 +478,10 @@ sequenceDiagram
 | 구분 | 모델 / 도구 | 사용 위치 | 선택 이유 | 기대 효과 |
 |---|---|---|---|---|
 | 대화 상태 관리 | LangGraph | Chat Module | `chat_id`별 State를 유지하고 여러 단계의 대화 흐름을 관리하기 적합 | 이전 대화를 반영한 문맥 기반 응답 |
-| LLM | LLM API | Chat, Recommendation, Virtual Fitting | 자연어 이해와 생성이 필요한 기능을 공통으로 처리 | 대화 생성, 취향 분석, 개인화 설명 및 코디 설명 생성 |
+| LLM | LLM API | Chat, Recommendation, Virtual Fitting | 자연어 이해와 생성이 필요한 기능을 공통으로 처리 | 대화 생성, 취향 분석, 개인화 설명 및 가상피팅 결과 이미지 기반 코디 설명 생성 |
 | Vector DB | Vector DB | Recommendation Module | 상품 설명의 의미적 유사도를 기반으로 검색 가능 | 단순 키워드 검색보다 유사 스타일 검색 강화 |
-| 관계형 DB | AI Product RDB | Recommendation, Image Processing, Virtual Fitting | 색상, 카테고리, 가격, 이미지 URL 등 구조화된 상품 데이터를 관리하기 적합 | 정확한 metadata 필터링과 모듈 간 상품 데이터 재사용 |
-| 이미지 생성 | Runware | Virtual Fitting | 외부 가상피팅 모델 실행을 서비스 형태로 사용 가능 | 자체 추론 인프라 구축 부담 감소 및 가상피팅 기능 제공 |
+| 관계형 DB | AI Product RDB | Recommendation, Image Processing, Virtual Fitting | 색상, 카테고리, 가격, 이미지 URL 등 구조화된 상품 데이터를 관리하기 적합 | 모듈 간 상품 데이터 재사용 |
+| 이미지 생성 | Runware | Virtual Fitting | 외부 가상피팅 모델 실행을 서비스 형태로 사용 가능 | 가상피팅 기능 제공 |
 | 가상피팅 fallback | IDM-VTON | Virtual Fitting v3 | Runware 장애 시 사용할 수 있는 로컬 대체 실행 경로 | 외부 서비스 장애 상황에서 가용성 향상 |
 | 비동기 처리 | Runware Webhook | Webhook / Result | 장시간 이미지 생성 결과를 별도 요청으로 수신 가능 | HTTP 연결 장시간 유지 문제 감소 |
 | 응답 전송 | SSE | Chat Module | 생성되는 LLM 응답을 순차적으로 전달 가능 | 사용자가 전체 생성 완료 전에 응답을 확인 가능 |
@@ -494,10 +490,11 @@ sequenceDiagram
 
 현재 구조에서는 모든 AI 기능을 하나의 거대한 LangChain Chain으로 구성하지 않는다.
 
-Chat 기능은 이전 대화 상태를 유지하면서 여러 단계의 대화 흐름을 관리해야 하므로 LangGraph를 사용한다.
+Chat 기능은 이전 대화 상태를 유지하면서 여러 단계의 대화 흐름을 관리해야 하므로 LangGraph를 사용한다.\
 반면 Recommendation, Image Processing, Virtual Fitting은 처리 순서가 비교적 명확하므로 LangGraph나 LangChain과 같은 별도의 파이프라인 프레임워크를 추가로 사용하지 않고, 각 모듈 내부의 함수들을 필요한 순서대로 호출하여 구현한다.
 
-모든 기능을 하나의 AI 파이프라인 프레임워크로 구성할 경우 단순한 DB 조회, 이미지 전처리, 외부 API 호출까지 불필요하게 복잡해질 수 있다. 따라서 대화 상태 관리가 필요한 Chat에는 LangGraph를 사용하고, 나머지 기능은 각 모듈의 처리 흐름에 맞게 일반적인 함수 호출 구조로 구현한다.
+모든 기능을 하나의 AI 파이프라인 프레임워크로 구성할 경우 단순한 DB 조회, 이미지 전처리, 외부 API 호출까지 불필요하게 복잡해질 수 있다.\
+따라서 대화 상태 관리가 필요한 Chat에는 LangGraph를 사용하고, 나머지 기능은 각 모듈의 처리 흐름에 맞게 일반적인 함수 호출 구조로 구현한다.
 
 ---
 
@@ -560,15 +557,6 @@ async def recommend_from_query(chat_id, query):
     # 3. 의미 기반 상품 검색
     candidates = await vector_db.search(
         query=search_condition.text
-    )
-
-    # 4. 명확한 metadata 조건 적용
-    filtered = await product_repository.filter(
-        candidates=candidates,
-        category=search_condition.category,
-        color=search_condition.color,
-        price=search_condition.price,
-        in_stock=True
     )
 
     # 5. 최종 상품 반환
@@ -685,8 +673,9 @@ async def create_fitting(request):
         fitting_input
     )
 
-    # 4. 사용자에게 제공할 LLM 결과 생성
+    # 4. 완료된 가상피팅 이미지를 기반으로 LLM 결과 생성
     llm_result = await generate_fitting_comment(
+        result_image_url=result.image_url,
         products=products
     )
 
@@ -724,15 +713,7 @@ async def create_async_fitting(request):
         callback_url=request.callback_url
     )
 
-    # 이미지 생성과 별도로 LLM 결과 생성
-    llm_result = await generate_fitting_comment(products)
-
-    await result_repository.save_llm_result(
-        fitting_id=request.fitting_id,
-        title=llm_result.title,
-        comment=llm_result.comment
-    )
-
+    # 가상피팅 완료 이미지는 Webhook 수신 후 LLM 입력으로 사용한다.
     return {
         "fitting_id": request.fitting_id,
         "status": "PROCESSING"
@@ -759,9 +740,9 @@ async def handle_runware_webhook(webhook):
     else:
         fitting_result = await execute_fallback(task)
 
-    # 4. 미리 생성된 LLM 결과 조회
-    llm_result = await result_repository.get_llm_result(
-        task.fitting_id
+    # 4. 완료된 가상피팅 이미지를 기반으로 LLM 결과 생성
+    llm_result = await generate_fitting_comment(
+        result_image_url=fitting_result.image_url
     )
 
     # 5. 최종 결과 구성
@@ -817,14 +798,13 @@ Chat, 찜 기반 추천 이유 생성, 가상피팅 코멘트 생성 과정에�
 - Chat 응답은 SSE 스트리밍으로 전달하여 체감 대기시간을 줄인다.
 - 불필요하게 긴 대화 문맥이 전달되지 않도록 LangGraph State와 Prompt 구성을 관리한다.
 
-### Vector DB 및 AI Product RDB 조회
+### Vector DB 검색
 
-추천 과정에서는 Vector DB 유사도 검색과 AI Product RDB의 metadata 조회 및 필터링을 연속해서 수행한다.\
-검색 후보가 많거나 DB 조회량이 증가하면 추천 응답 시간이 길어질 수 있다.
+추천 과정에서는 Query Embedding을 기반으로 Vector DB 유사도 검색을 수행한다.\
+검색 후보가 많아지면 추천 응답 시간이 길어질 수 있다.
 
 > 대응 방안
 - Vector 검색 결과의 Top-K 개수를 적절히 제한한다.
-- 색상, 카테고리, 가격, 품절 상태 등 자주 사용하는 metadata 조회 성능을 고려한다.
 
 ### 가상피팅 모델 추론 시간
 
@@ -833,7 +813,7 @@ v1의 동기 방식에서는 이미지 생성이 완료될 때까지 Backend와 
 
 > 대응 방안
 - v2부터 Runware 비동기 방식과 Webhook 구조를 사용하여 요청 접수와 결과 전달을 분리한다.
-- 이미지 생성과 LLM 코멘트 생성을 가능한 범위에서 병렬로 처리하여 전체 대기시간을 줄인다.
+- 가상피팅 이미지 생성과 LLM 코멘트 생성 사이의 선후관계를 명확히 하여, 가상피팅 완료 이미지를 기반으로 llm_title, llm_comment를 생성한다.
 
 ## 6.2 운영 및 안정성 고려사항
 
@@ -876,24 +856,24 @@ v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다�
 
 | 기능 | 오류가 발생할 수 있는 단계 |
 |---|---|
-| 추천 | 사용자 조건 분석 → Vector DB 검색 → AI Product RDB 필터링 → 최종 상품 선정 |
+| 추천 | 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 |
 | 가상피팅 | 상품 정보 조회 → Runware 요청 → Webhook 결과 처리 → Backend Callback |
 
 따라서 오류가 발생한 지점을 빠르게 파악할 수 있으며, 특정 단계만 수정하거나 재처리할 수 있어 장애 원인 분석과 유지보수가 용이해진다.
 
 ## 7.4 처리 방식 최적화
 
-모든 작업을 반드시 순차적으로 실행할 필요는 없다.
+가상피팅 결과 이미지가 생성되어야 해당 이미지를 기반으로 `llm_title`, `llm_comment`를 생성할 수 있으므로, 가상피팅 이미지 생성과 LLM 결과 생성은 순차적으로 처리한다.
 
-예를 들어 v2~v3 가상피팅에서는 이미지 생성과 LLM 코멘트 생성을 병렬로 수행한 뒤 최종 단계에서 결합할 수 있다.
+다만 v2~v3에서는 Runware의 이미지 생성 자체를 비동기 방식으로 처리하여 Backend와 AI Server가 장시간 HTTP 연결을 유지하지 않도록 한다.
 
-이를 통해 멀티스텝 구조를 순차 처리뿐만 아니라 병렬 처리와 비동기 처리에도 활용할 수 있다.
+이를 통해 단계 간 선후관계는 유지하면서도 장시간 실행되는 이미지 생성 작업을 비동기 처리하여 서비스 자원 점유와 timeout 위험을 줄일 수 있다.
 
 ## 7.5 서비스 요구사항과의 관련성
 
 본 서비스는 다음과 같은 요구사항을 가진다.
 
-- 이전 대화를 고려한 패션 대화 제공
+- 이전 대화를 고려한 대화 제공
 - 사용자 조건에 맞는 상품 검색
 - 최근 찜 상품을 활용한 개인화 추천
 - 가상피팅에 적합한 이미지 입력 보장
@@ -907,7 +887,7 @@ v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다�
 
 다만 모든 기능에 불필요하게 복잡한 체인을 적용하지 않는다.
 
-Chat처럼 대화 상태 관리가 필요한 기능은 LangGraph를 사용하지만, 단순 DB 조회나 이미지 전처리와 같은 단계는 별도의 AI orchestration framework 없이 일반적인 서비스 함수로 구성한다.
+Chat은 대화 상태 관리가 필요해서 LangGraph를 사용하지만, Recommendation / Image Processing / Virtual Fitting은 LangGraph나 LangChain 같은 오케스트레이션 프레임워크를 쓰지 않고 일반 함수 호출로 처리한다.
 
 ---
 
@@ -916,10 +896,10 @@ Chat처럼 대화 상태 관리가 필요한 기능은 LangGraph를 사용하지
 AI 기능의 특성에 따라 서로 다른 멀티스텝 파이프라인을 구성한다.
 
 - **Chat**: LangGraph State 조회 → 문맥 구성 → LLM → SSE 스트리밍
-- **검색 기반 추천**: 대화 조건 구성 → Vector 검색 → Metadata 필터링 → 상품 선정
+- **검색 기반 추천**: 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색
 - **찜 기반 추천**: 최빈 색상/카테고리 계산 → 해당 상품 설명 비교 → 공통 특징 추출 → Vector 검색 생성
 - **Image Processing**: 이미지 입력 → 검증 → 전처리 → 검증된 이미지 제공
-- **Virtual Fitting**: 상품 정보 조회 → 입력 구성 → Runware 실행 → LLM 코디 정보 생성 → 결과 구성
+- **Virtual Fitting**: 상품 정보 조회 → 입력 구성 → Runware 실행 → 가상피팅 이미지 생성 → 결과 이미지 기반 LLM 코디 정보 생성 → 결과 구성
 - **v2~v3 비동기 가상피팅**: Runware 비동기 요청 → 작업 상태 관리 → Webhook → 결과 결합 → Backend Callback
 - **v3 fallback**: Runware 비동기 실패 → 로컬 IDM-VTON 실행
 
