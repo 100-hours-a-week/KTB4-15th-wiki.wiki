@@ -397,6 +397,157 @@ c8g.4xlarge | 16 | 32 GiB | Up to 15 Gigabit | EBS only | 0.71808
 
 <details><summary><h2>5. DB 인스턴스 채택</h2></summary>
 
+<h3>5.1. DB 병목 지점 해결 방안</h3>
+<p>현재 v1 기준 RDS db.t3.micro를 사용중이며, 이 스펙에서의 한계지점 분석은 다음과 같다.</p>
+<p><code>사양</code></p>
+<ol>
+<li>2vCPU</li>
+<li>RAM 1GB</li>
+</ol>
+<p><code>가용성 측정</code></p>
+<ul>
+<li>
+<p>산출 방법</p>
+<h4><strong>1. CPU 처리량</strong></h4>
+<ul>
+<li>
+<p>1 QPS를 처리할 때마다 CPU 연산이 필수로 발생</p>
+<p>5000건의 데이터가 있고 SQL 쿼리 실행 속도가 vCPU 자원을 1건당 1ms 사용한다고 가정했을 때, 현재 인프라에서 (2vCPU) 버티는 QPS는</p>
+<p>CPU 사용률 100% → (2000ms / 1ms ) = 2000 QPS<br>
+CPU 사용률 10.4% → (2000ms / 1ms ) * 0.14(10.4%) = 280 QPS</p>
+<ul>
+<li>10.4%가 나온 이유 : t.X 인스턴스의 Baseline CPU Performance</li>
+</ul>
+<p><strong>결론: 1vCPU로는 최소 280QPS 처리량을 가진다.</strong></p>
+</li>
+</ul>
+<h4>2. RAM 처리량</h4>
+<p><strong>DB 세션 메모리 계산 (Peak 타임 기준)</strong></p>
+<p>MySQL 기본 설정 적용 시, 서비스에서 복잡한 쿼리가 실행될 때 커넥션 1개가 점유하는 최대 세션 메모리</p>
 
+구분 | 파라미터명 | 기본 설정값 (Byte / KB) | 메모리 점유량 (MB)
+-- | -- | -- | --
+기본 스택 메모리 | thread_stack | 1,024 KB | 1.000 MB
+네트워크 버퍼 | net_buffer_length | 16 KB | 0.016 MB
+순차 읽기 버퍼 | read_buffer_size | 131,072 Byte | 0.125 MB
+랜덤 읽기 버퍼 | read_rnd_buffer_size | 262,144 Byte | 0.250 MB
+정렬 버퍼 | sort_buffer_size | 262,144 Byte | 0.250 MB
+조인 버퍼 | join_buffer_size | 262,144 Byte * 2 | 0.500 MB
+임시 테이블 상한 | tmp_table_size | 16,777,216 Byte | 16.000 MB
+최대 메모리 합계 | Peak Session Memory | - | 약 18.391 MB
+
+
+<p>따라서 트래픽이 늘어나 DB가 먼저 다운되는 이유는 ‘세션 메모리 제약’일 가능성이 크다.</p>
+<ul>
+<li>계산했던 v2 예상 QPS 1634에 비해 약 12% 정도</li>
+</ul>
+<h4>2. DB spec 변경 및 확장 고려</h4>
+<ul>
+<li>
+<p>현재 세션 가용 메모리가 부족한 것이 가장 큰 문제 → InnoDB 버퍼풀을 일정 크기로 제한 시킬 수 있음 → 나머지 메모리를 세션 가용 메모리로 사용</p>
+</li>
+<li>
+<p>다만 버퍼풀은 <strong>테이블 데이터와 인덱스를 RAM에 캐싱하는 공간 → 줄이면, 평균 쿼리 시간이 증가 할 수 있음</strong></p>
+<p>⇒ 세션 가용 메모리를 확보하는 것이 무의미해진다.</p>
+</li>
+<li>
+<p>‘확장성’을 고려해야 함</p>
+</li>
+<li>
+<p><strong>connection 1개 = 약 18.391 MB는</strong> <code>tmp_table_size</code> 이 대부분을 차지 → 메모리 내부 임시 테이블은 <code>GROUP BY</code>, <code>ORDER BY</code>, <code>DISTINCT</code>, 복잡한 조인/집계처럼 내부 임시 테이블이 필요한 경우에 의미가 커짐</p>
+<p>*현재 서비스 기준 문제가 될만한 무거운 쿼리 → <strong>찜 랭킹</strong>(전체 유저 집계)과 <strong>채팅 검색</strong>(정렬 필요한 검색)</p>
+</li>
+</ul>
+<ol>
+<li>
+<p><strong>찜 랭킹 Redis 도입</strong></p>
+<pre><code class="language-sql">SELECT product_id, COUNT(*)
+FROM likes
+GROUP BY product_id
+ORDER BY COUNT(*) DESC
+LIMIT 10;
+</code></pre>
+<p>위와 같은 쿼리를 매번 돌리면 트래픽이 늘어날 수록 DB 부담 세짐</p>
+<p>집계와 정렬을 포함하므로, MySQL 내부 임시 테이블이나 정렬 버퍼를 사용할 가능성 존재</p>
+<ul>
+<li>‘초’ 단위의 정확성이 필요한 기능은 아님 — 사용자 입장에서, 랭킹이 1초마다 빠르게 바뀌는지보다는, 빠르게 조회되는 게 중요</li>
+</ul>
+<p>따라서 다음과 같은 방식 고려</p>
+<pre><code class="language-sql">기존:
+유저 요청마다 likes 테이블 GROUP BY / COUNT / ORDER BY 실행
+
+개선:
+5~15분마다 배치가 랭킹 계산
+→ 결과를 Redis 또는 ranking_summary 테이블에 저장
+→ 유저 요청은 저장된 TOP N만 조회
+</code></pre>
+<p>찜 랭킹을 매 요청마다 계산하지 않고, 백그라운드 배치에서 주기적으로 계산한 뒤 Redis에 저장하는 방식</p>
+</li>
+<li>
+<p><strong>Read Replica 도입 — 채팅 검색</strong></p>
+<ul>
+<li>
+<p>복잡한 읽기 트래픽(채팅 검색)을 replica로 보내는 방향</p>
+</li>
+<li>
+<p>검색어가 매번 다르므로 미리 다 캐싱하기 어려운 구조 → replica로 분리</p>
+</li>
+<li>
+<p>db를 t3.medium으로 올린다고 가정하면,</p>
+<pre><code>4,096MB − 250MB(고정오버헤드) − 2,048MB(버퍼풀 50%, 공식 권장 하한) − 200MB(기타 글로벌 메모리 안전여유)
+= 1,598MB
+1,598 ÷ 1.39 ≈ 1,149개 안전 커넥션
+</code></pre>
+</li>
+<li>
+<p>다만 쓰기 부하는 줄이지 못하고, replica 에 최신 데이터가 늦게 보내질 수 있음</p>
+</li>
+</ul>
+</li>
+<li>
+<p>DB 인스턴스 스펙</p>
+<pre><code>1. 찜 랭킹은 Redis 캐싱으로 실시간 집계 제거
+2. 채팅 검색은 Read Replica로 분리
+3. Primary DB에는 경량 CRUD 중심 쿼리만 남음
+4. 주요 쿼리는 인덱스를 타서 tmp_table_size를 거의 사용하지 않음
+5. V2 목표 DB QPS는 1,634 QPS
+6. 평균 쿼리 처리 시간은 50ms
+</code></pre>
+<pre><code>1초 / 50ms = 20 QPS
+
+1,634 QPS / 20 QPS
+= 약 81.7개
+</code></pre>
+<p>대략 82개정도의 커넥션 수가 필요</p>
+<p>db t3.medium의 경우, 다음과 같이 메모리를 분배한다고 가정</p>
+<pre><code>전체 메모리: 4,096MB
+고정 오버헤드: 250MB
+버퍼 풀: 2,048MB
+기타 글로벌 메모리 및 안전 여유: 200MB
+
+4,096 - 250 - 2,048 - 200
+= 1,598MB
+</code></pre>
+<p><a href="https://dev.mysql.com/doc/refman/8.4/en/innodb-dedicated-server.html">https://dev.mysql.com/doc/refman/8.4/en/innodb-dedicated-server.html</a></p>
+<p>1~4GiB RAM 공식 권장 버퍼풀 50%.</p>
+<p>무거운 쿼리를 Redis, replica로 분리 시 Primary DB에는 대부분 단순 CRUD 쿼리만 남게됨</p>
+<pre><code>thread_stack: 1.000MB
+net_buffer_length: 0.016MB
+read_buffer_size: 0.125MB
+read_rnd_buffer_size: 0.250MB
+
+합계 ≈ 1.39MB
+</code></pre>
+<pre><code>1,598MB / 1.39MB
+≈ 1,149개
+</code></pre>
+<p>따라서 수치적으로 여유를 가짐.</p>
+<p>⇒ t3.medium</p>
+</li>
+</ol>
+<ul>
+<li>메인 채팅 대화 기능쪽 DB 쿼리 개선 고려해보기</li>
+</ul>
+<!-- notionvc: 5f0fb544-8dbb-4898-91e3-98e5bb439129 -->
 
 </details>
