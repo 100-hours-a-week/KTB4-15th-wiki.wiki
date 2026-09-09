@@ -1,8 +1,6 @@
-# AI 설계 1단계 - 모델 API 설계
-
 ## [API 명세서](https://docs.google.com/spreadsheets/d/1YdbOJV-dArVgpkopkFan-Zb9h85m2N2_MvXofYRC5Wg/edit?gid=2042086698#gid=2042086698)
 
-## 설계 과제
+# 1. 설계 과제
 
 팀의 서비스 요구사항에 맞는 머신러닝 모델 API를 설계하고 구현한다.
 
@@ -15,16 +13,18 @@ AI Server 담당 기능 :
 - Vector DB 기반 상품 유사도 검색
 - AI 전용 상품 RDB 기반 상품 metadata 필터링
 - 사용자 전신 이미지 검증 및 전처리
-- Replicate `prunaai/p-image-try-on` 기반 가상피팅
-- 동기/비동기 가상피팅 처리
+- Runware 및 로컬 IDM-VTON 기반 가상피팅
+- V1 Runware 동기 가상피팅 처리
+- V2 Runware 비동기 처리 및 Runware 동기 fallback
+- V3 Runware 비동기 처리 및 로컬 IDM-VTON fallback
 - 비동기 결과 수신 후 Backend로 결과 전달
 - 가상피팅 결과에 대한 LLM 제목 및 코멘트 생성
 
 ---
 
-## AI Server의 서비스 내 역할
+# 2. AI Server의 서비스 내 역할
 
-### 전체 서비스 연동 구조
+## 전체 서비스 연동 구조
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ flowchart LR
     VDB[(Vector DB)]
     LLM[LLM]
 
-    REP[Replicate]
+    RUN[Runware]
 
     FE -->|사용자 요청| BE
     BE -->|서비스 데이터 조회/저장| BDB
@@ -47,10 +47,15 @@ flowchart LR
     AI -->|상품 정보 조회| AIDB
     AI -->|유사도 검색| VDB
 
-    AI -->|가상피팅 요청 V1 / V2| REP
-    REP -->|V1 결과 또는 V2 Webhook| AI
+    LOCAL[Local IDM-VTON]
 
-    AI -->|V1 응답 또는 V2 Callback| BE
+    AI -->|V1 동기 / V2·V3 비동기 요청| RUN
+    RUN -->|동기 결과 또는 비동기 Webhook| AI
+
+    AI -->|V3 fallback| LOCAL
+    LOCAL -->|fallback 결과| AI
+
+    AI -->|V1 응답 또는 V2·V3 결과 전달| BE
     BE -->|결과 저장| BDB
 
     BE -->|응답 / 상태 반환| FE
@@ -61,25 +66,55 @@ AI Server는 Frontend에서 직접 호출되지 않고 Backend를 통해 호출�
 Backend는 사용자, 채팅방, 찜 목록, 가상피팅 작업 상태 등 서비스의 핵심 데이터를 관리하며,
 AI Server는 Backend에서 전달받은 요청을 기반으로 AI 기능을 수행한다.
 
-AI Server는 기능에 따라 LLM, AI Product RDB, Vector DB, Replicate를 사용한다.
+AI Server는 기능에 따라 LLM, AI Product RDB, Vector DB, Runware를 사용한다.
 
 - LLM : 사용자 요청 해석, 대화 응답 생성, 가상피팅 결과 코멘트 생성
 - AI Product RDB : 상품 metadata 및 AI 처리에 필요한 상품 정보 조회
 - Vector DB : 상품 설명 embedding 기반 유사도 검색
-- Replicate : 가상피팅 모델 추론
+- Runware : 가상피팅 기본 모델 추론
+- Local IDM-VTON : V3에서 Runware 비동기 처리 실패 시 사용하는 fallback 가상피팅 모델
 
-가상피팅은 처리 방식에 따라 V1 동기 방식과 V2 비동기 방식으로 구분한다.
+가상피팅은 처리 전략에 따라 V1, V2, V3으로 구분한다.
 
-- V1에서는 AI Server가 Replicate의 가상피팅 결과를 기다린 후
-  동일한 HTTP Response를 통해 Backend에 최종 결과를 반환한다.
-- V2에서는 AI Server가 작업 접수 후 `202 Accepted`를 먼저 반환하고,
-  Replicate Webhook을 통해 최종 결과를 수신한 뒤 Backend에 Callback으로 전달한다.
+- **V1** : Runware 동기 방식
+- **V2** : Runware 비동기 방식 + fallback Runware 동기
+- **V3** : Runware 비동기 방식 + fallback Local IDM-VTON
 
-각 방식의 세부 처리 흐름은 아래의 `가상피팅 처리 흐름`에서 별도로 설명한다.
+V2와 V3의 fallback은 AI Server 내부 처리 전략이므로 Backend가 별도의 fallback API를 호출하지 않는다.
+
+각 방식의 세부 처리 흐름은 아래의 `가상피팅 상세 흐름`에서 별도로 설명한다.
+
+## 채팅 요청 처리 구조
+
+Backend는 사용자의 모든 채팅 입력을 `/api/v1/chat/stream`으로 전달하고,
+AI Server가 LangGraph State와 현재 메시지를 기반으로 처리 방향을 판단한다.
+
+```mermaid
+flowchart TD
+    FE[Frontend] --> BE[Backend]
+    BE -->|POST /api/v1/chat/stream| AI[AI Server]
+    AI --> STATE[LangGraph State + 현재 message]
+    STATE --> JUDGE{Intent / 상황 조건 판단}
+
+    JUDGE -->|일반 대화| CHAT[LLM 응답]
+    JUDGE -->|추천 의도 + 상황 없음| ASK[상황 질문]
+    JUDGE -->|추천 의도 + 상황 있음| REC[상품 검색 및 추천]
+
+    CHAT --> SSE[SSE]
+    ASK --> SSE
+    REC --> SSE
+
+    SSE --> TOKEN[token 이벤트]
+    SSE --> PRODUCTS[products 이벤트]
+    SSE --> DONE[done 이벤트]
+```
+
+이 구조를 통해 `"응"`, `"오버핏"`, `"다른 것도 보여줘"`처럼 현재 메시지만으로 의미를 판단하기 어려운 입력도
+이전 대화 State와 함께 해석할 수 있다.
 
 ---
 
-## 상품 데이터 분리 및 동기화 구조
+# 3. 상품 데이터 분리 및 동기화 구조
 
 ```mermaid
 sequenceDiagram
@@ -124,7 +159,7 @@ Backend는 전달받은 `product_id`를 기준으로 Backend DB의 상품 정보
 
 ---
 
-## 주요 식별자 설계
+# 4. 주요 식별자 설계
 
 | 필드 | 타입 | 의미 | 관리 주체 |
 |---|---|---|---|
@@ -132,7 +167,7 @@ Backend는 전달받은 `product_id`를 기준으로 Backend DB의 상품 정보
 | `chat_id` | Long | 하나의 채팅방/대화 세션 식별자 | Backend |
 | `product_id` | String | 상품 식별자 | Backend / AI 상품 DB 동기화 |
 | `fitting_id` | String | 서비스 내부 가상피팅 작업 식별자 | Backend |
-| `prediction_id` | String | Replicate Prediction 식별자 | AI Server 내부 |
+| `taskUUID` | String(UUID v4) | Runware 작업 요청/응답 매칭 식별자 | AI Server |
 
 ### `chat_id`
 
@@ -153,21 +188,23 @@ chat_id = 102
 
 AI Server는 `chat_id`를 기준으로 LangGraph State를 구분하며, LangGraph의 `thread_id`로 `chat_id`를 사용할 수 있다.
 
-### `fitting_id` / `prediction_id`
+### `fitting_id` / `taskUUID`
 
-비동기 가상피팅에서 Backend는 `fitting_id`를 생성하고 AI Server에 전달한다.
+비동기 가상피팅에서 Backend는 서비스 내부 작업을 식별하기 위한 `fitting_id`를 생성하여 AI Server에 전달한다.
 
-AI Server는 Replicate Prediction 생성 후 반환된 `prediction_id`와 `fitting_id`를 내부적으로 매핑한다.
+AI Server는 Runware 요청 전에 UUID v4 형식의 `taskUUID`를 생성하고,
+`fitting_id`와 `taskUUID`를 내부적으로 매핑한다.
 
 ```text
 fitting_id = fit_12345
-prediction_id = pred_abc123
+taskUUID = a770f077-f413-47de-9dac-be0b26a35da6
 ```
 
-Replicate Webhook에는 `prediction_id`가 전달되므로 AI Server는 이를 통해 `fitting_id`를 찾는다.
+Runware는 요청에 포함된 `taskUUID`를 결과에도 그대로 반환하므로,
+AI Server는 Webhook으로 전달된 `taskUUID`를 이용하여 서비스 내부 `fitting_id`를 찾는다.
 
 ```text
-Replicate prediction_id
+Runware taskUUID
         ↓
 AI Server 내부 매핑 조회
         ↓
@@ -176,29 +213,145 @@ Backend fitting_id
 
 ---
 
-## 엔드포인트 목록
+# 5. 엔드포인트 목록
 
 | 구분 | Method | Endpoint | 호출 방향 | 기능 |
 |---|---|---|---|---|
-| LLM 응답 스트리밍 | POST | `/api/v1/chat/stream` | Backend → AI | 채팅 문맥 기반 LLM 응답을 SSE로 스트리밍 |
-| 검색 기반 상품 추천 | POST | `/api/v1/chat/recommendation` | Backend → AI | 대화 조건을 기반으로 상품 최대 3개 추천 |
+| 대화 및 상품 추천 스트리밍 | POST | `/api/v1/chat/stream` | Backend → AI | 대화 문맥을 기반으로 일반 대화·상황 질문·상품 추천을 판단하고 SSE로 반환 |
 | 찜 목록 기반 상품 추천 | POST | `/api/v2/chat/wishlist-recommendation` | Backend → AI | 최근 찜 상품을 기반으로 최대 6개 추천 |
 | 사용자 전신 이미지 검증 | POST | `/api/v1/validation/body-image` | Backend → AI | 전신 이미지 적합성 검증 및 전처리 |
-| 동기 가상 피팅 | POST | `/api/v1/sync-fitting` | Backend → AI | 가상피팅 완료 후 결과를 즉시 반환 |
-| 비동기 가상 피팅 | POST | `/api/v2/async-fitting` | Backend → AI | 작업 접수 후 202 반환, 결과는 Callback 처리 |
-| Replicate Webhook 수신 | POST | `/api/v2/webhooks/replicate` | Replicate → AI | Replicate 비동기 Prediction 최종 결과 수신 |
+| V1 동기 가상피팅 | POST | `/api/v1/sync-fitting` | Backend → AI | Runware 동기 방식으로 처리 후 동일 HTTP Response로 결과 반환 |
+| V2 비동기 가상피팅 | POST | `/api/v2/async-fitting` | Backend → AI | Runware 비동기 처리, 실패 시 Runware 동기 fallback |
+| V3 비동기 가상피팅 | POST | `/api/v3/async-fitting` | Backend → AI | Runware 비동기 처리, 실패 시 Local IDM-VTON fallback |
+| Runware Webhook 수신 | POST | `/api/v2/webhooks/runware` | Runware → AI | V2/V3 Runware 비동기 작업 결과 수신 |
 
 ---
 
-## API 상세 명세
+# 6. 공통 오류 처리 정책
 
-### 1. LLM 응답 스트리밍 제공
+공통 오류는 여러 AI API에서 동일하게 발생할 수 있는 오류만 정의한다.
+
+각 Endpoint에서만 발생하는 오류는 해당 API 상세 명세의 `특수 오류 처리`에서 별도로 정의한다.
+
+## 공통 오류 응답 형식
+
+일반 JSON Response를 사용하는 API는 오류 발생 시 다음 형식을 사용한다.
+
+```json
+{
+  "code": 400,
+  "message": "invalid_request",
+  "data": null
+}
+```
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `code` | Integer | HTTP Status와 동일한 상태 코드 |
+| `message` | String | Backend가 오류 유형을 식별하기 위한 메시지 코드 |
+| `data` | Object / null | 오류에 따라 추가 정보가 필요한 경우 사용 |
+
+## 공통 오류
+
+| HTTP Status | message | 적용 대상 | 발생 예 |
+|---:|---|---|---|
+| `400 Bad Request` | `invalid_request` | 모든 Backend → AI API | 필수 필드 누락, 잘못된 타입, 허용되지 않은 enum, 비어 있는 배열 |
+| `401 Unauthorized` | `unauthorized` | 인증이 필요한 내부 API | Backend 인증 정보 누락 또는 유효하지 않은 인증 정보 |
+| `403 Forbidden` | `forbidden` | 인증이 필요한 내부 API | 인증은 되었지만 AI API 호출 권한이 없는 경우 |
+| `500 Internal Server Error` | `internal_server_error` | 모든 AI API | 처리 중 예상하지 못한 AI Server 내부 예외 |
+| `503 Service Unavailable` | `service_unavailable` | 외부 서비스 또는 로컬 모델 의존 API | 필수 외부 서비스 또는 내부 추론 자원을 사용할 수 없는 경우 |
+
+### 400 Bad Request
+
+Request 자체가 API Schema를 만족하지 못하는 경우 사용한다.
+
+예:
+
+- 필수 필드 누락
+- `products` 배열이 비어 있음
+- `main_category`가 `TOP`, `BOTTOM` 외 값
+- URL 형식 오류
+- `product_ids` 개수 조건 불일치
+
+```json
+{
+  "code": 400,
+  "message": "invalid_request",
+  "data": null
+}
+```
+
+### 401 / 403
+
+AI Server는 Backend가 호출하는 내부 API 구조이므로 서버 간 인증 실패를 일반 입력 오류와 분리한다.
+
+```json
+{
+  "code": 401,
+  "message": "unauthorized",
+  "data": null
+}
+```
+
+```json
+{
+  "code": 403,
+  "message": "forbidden",
+  "data": null
+}
+```
+
+### 500 Internal Server Error
+
+AI Server 내부 로직에서 예상하지 못한 예외가 발생한 경우 사용한다.
+
+외부 모델 자체의 실패나 사용자의 이미지 검증 실패처럼 원인이 명확한 오류는 가능한 한 각 Endpoint의 특수 오류로 구분하고,
+모든 실패를 `500`으로 처리하지 않는다.
+
+```json
+{
+  "code": 500,
+  "message": "internal_server_error",
+  "data": null
+}
+```
+
+### 503 Service Unavailable
+
+AI Server 자체는 동작하고 있지만 요청 처리에 필요한 외부 서비스 또는 추론 자원을 사용할 수 없어
+현재 요청을 정상적으로 처리할 수 없는 경우 사용한다.
+
+예:
+
+- LLM 서비스 장시간 장애
+- Vector DB 연결 불가
+- AI Product RDB 연결 불가
+- 가상피팅 기본 모델과 fallback 모델을 모두 사용할 수 없는 상태
+
+```json
+{
+  "code": 503,
+  "message": "service_unavailable",
+  "data": null
+}
+```
+
+---
+
+# 7. API 상세 명세
+
+
+## 대화 및 상품 추천 스트리밍
 
 ### Endpoint
 
 ```http
 POST /api/v1/chat/stream
 ```
+
+사용자의 모든 채팅 입력은 해당 Endpoint로 전달한다.
+
+AI Server가 `chat_id`에 연결된 LangGraph State와 현재 `message`를 함께 분석하여 처리 방향을 결정한다.
 
 ### Request Body
 
@@ -218,148 +371,157 @@ POST /api/v1/chat/stream
 | `user_id` | Long | O | 사용자 식별자 |
 | `message` | String | O | 사용자의 현재 입력 메시지 |
 
+기존 검색 추천 API에서 사용하던 외부 필드 `query`는 제거한다.
+상품 검색에 필요한 검색 Query는 AI Server가 LangGraph State와 현재 `message`를 기반으로 내부에서 생성한다.
+
 ### 처리 과정
 
-1. `chat_id` 기준으로 LangGraph State를 조회하거나 생성한다.
-2. 기존 State가 존재하면 이전 대화와 누적된 사용자 조건을 함께 사용한다.
-3. 현재 `message`를 LangGraph에 전달한다.
-4. LLM 응답을 생성한다.
-5. 생성된 토큰을 SSE 방식으로 Backend에 스트리밍한다.
+1. `chat_id`를 기준으로 LangGraph State를 조회하거나 생성한다.
+2. 기존 State와 현재 `message`를 함께 분석한다.
+3. AI Server가 현재 사용자의 의도와 최소 필수 조건인 **상황(occasion)** 존재 여부를 판단한다.
+4. 일반 대화인 경우 LLM 응답을 생성하여 `token` SSE 이벤트로 스트리밍한다.
+5. 상품 추천 의도이지만 상황 정보가 없는 경우 **상황만 다시 질문**하여 `token` 이벤트로 스트리밍한다.
+6. 상황 정보가 있으면 색상, 카테고리, 핏 등의 다른 조건이 없어도 상품 검색을 진행한다.
+7. 색상, 카테고리, 핏, 제외 조건 등은 사용자가 제공한 경우 검색 조건에 추가로 반영한다.
+8. 누적된 사용자 조건을 기반으로 검색 조건을 생성한다.
+9. 검색 조건을 embedding하여 query vector를 생성한다.
+10. Vector DB에 저장된 상품 설명 embedding과 유사도 검색을 수행한다.
+11. AI Product RDB의 metadata를 이용하여 카테고리, 색상, 가격, 품절 여부 등의 조건을 필터링한다.
+12. 최종 추천 상품을 최대 3개 선정한다.
+13. 각 상품의 `product_id`를 기준으로 AI Product RDB에 미리 저장된 `description_summary`를 조회하여 `reason`으로 사용한다.
+14. 추천 결과를 `products` SSE 이벤트로 반환한다.
+15. 모든 처리가 완료되면 `done` 이벤트를 반환한다.
 
-### Response
+### SSE 이벤트
 
-```http
-200 OK
-Content-Type: text/event-stream
-```
+#### 일반 대화 또는 상황 질문
+
+상품 추천 의도인데 상황 정보가 없는 경우에는 다른 조건을 여러 개 묻지 않고,
+최소 필수 조건인 상황만 질문한다.
 
 ```text
 event: token
-data: {"chat_id":123,"content":"여름"}
+data: {"chat_id":123,"content":"어떤 상황에서"}
 
 event: token
-data: {"chat_id":123,"content":" 소개팅에는"}
+data: {"chat_id":123,"content":" 입을 옷을 찾고 있나요?"}
 
 event: done
 data: {"chat_id":123}
 ```
 
-### 오류 응답 예시
+#### 상품 추천이 발생한 경우
 
-```json
-{
-  "code": 400,
-  "message": "invalid_request",
-  "data": null
-}
+LLM 텍스트는 `token` 단위로 스트리밍하고,
+추천 상품은 Top 3가 확정된 뒤 `products` 이벤트 한 번으로 전달한다.
+
+```text
+event: token
+data: {"chat_id":123,"content":"조건에 맞는 상품을 찾아봤어요."}
+
+event: products
+data: {"chat_id":123,"products":[{"product_id":"0000001","reason":"차분한 네이비 컬러와 여유로운 실루엣이 특징인 셔츠입니다."},{"product_id":"0000002","reason":"깔끔한 디자인과 오버핏이 특징인 셔츠입니다."},{"product_id":"0000003","reason":"단정한 실루엣이 특징인 데일리 셔츠입니다."}]}
+
+event: done
+data: {"chat_id":123}
 ```
 
-```json
-{
-  "code": 500,
-  "message": "internal_server_error",
-  "data": null
-}
+상품 결과의 JSON을 토큰 단위로 나누어 스트리밍하지 않는다.
+
+- `token` : 채팅 말풍선에 이어 붙이는 LLM 텍스트
+- `products` : 상품 카드 UI에 사용할 추천 결과
+- `done` : 현재 SSE 응답 종료
+
+### 검색 기반 상품 추천 내부 처리
+
+채팅 중 상품 추천 조건이 충분하다고 판단된 경우 기존 검색 추천 로직을 내부적으로 실행한다.
+
+```text
+LangGraph State + 현재 message 
+→ 검색 조건 생성
+→ Query Embedding 생성
+→ Metadata Filtering
+→ Top 3 선정
+→ description_summary 조회
+→ products SSE
 ```
 
----
+검색 기반 상품 추천의 `reason`은 추천 요청 시점에 새롭게 생성하지 않는다.
 
-### 2. 검색 기반 상품 추천
-
-### Endpoint
-
-```http
-POST /api/v1/chat/recommendation
-```
-
-### Request Body
-
-```json
-{
-  "chat_id": 123,
-  "user_id": 10,
-  "query": "응"
-}
-```
-
-### Request Schema
-
-| 필드 | 타입 | 필수 | 설명 |
-|---|---|---:|---|
-| `chat_id` | Long | O | 추천 조건이 누적된 채팅방 ID |
-| `user_id` | Long | O | 사용자 ID |
-| `query` | String | O | 현재 사용자 입력 |
-
-### 처리 과정
-
-1. `chat_id`를 기준으로 LangGraph State에 누적된 대화 조건을 조회한다.
-2. 기존 대화 State와 현재 `query`를 결합하여 사용자의 상품 검색 조건을 생성한다.
-3. 생성된 검색 조건을 embedding하여 query vector를 생성한다.
-4. Vector DB에 저장된 상품 설명 embedding과 유사도 검색을 수행한다.
-5. AI 상품 RDB의 metadata를 이용하여 카테고리, 색상, 가격, 품절 여부 등의 조건을 필터링한다.
-6. 검색 결과와 필터링 조건을 기반으로 최종 추천 상품을 최대 3개 선정한다.
-7. 선정된 각 상품의 `product_id`를 기준으로 AI 상품 RDB에 미리 저장되어 있는 상품 설명 요약본(`description_summary`)을 조회한다.
-8. 조회한 `description_summary`를 해당 상품의 추천 이유(`reason`)로 사용하여 Backend에 반환한다.
-
-### 상품 설명 및 추천 이유 생성 방식
-
-검색 기반 상품 추천의 `reason`은 추천 요청 시점에 LLM이 새롭게 생성하지 않는다.
-
-상품 데이터 수집 및 전처리 단계에서 다음 과정을 통해 상품 설명과 요약본을 미리 생성하여 저장한다.
+상품 데이터 수집 및 전처리 단계에서 다음 과정을 수행하여 미리 저장한다.
 
 ```mermaid
 flowchart LR
     A[상품 이미지 수집] --> B[이미지 특징 추출]
     B --> C[상품 설명 생성]
     C --> D[상품 설명 요약본 생성]
-    D --> E[(AI 상품 RDB 저장)]
+    D --> E[(AI Product RDB 저장)]
     C --> F[Embedding 생성]
     F --> G[(Vector DB 저장)]
 ```
 
-예를 들어 하나의 상품에 대해 다음과 같은 데이터가 사전에 생성될 수 있다.
+즉 검색 기반 추천의 추천 이유 생성 방식은 다음과 같다.
 
 ```text
-상품 설명:
-블랙 컬러의 오버핏 셔츠로 드롭 숄더 디자인과 여유로운 실루엣이 특징이며,
-전체적으로 미니멀하고 차분한 분위기를 연출할 수 있는 상품이다.
-
-상품 설명 요약본:
-차분한 블랙 컬러와 여유로운 실루엣이 특징인 미니멀 셔츠
+이미지 특징 → 상품 설명 생성 → 상품 설명 요약본 description_summary 생성 → AI Product RDB에 사전 저장 → 추천 시 조회하여 reason으로 사용
 ```
 
-추천 요청 시에는 해당 요약본을 다시 생성하지 않고 AI 상품 RDB에서 조회하여 `reason`으로 반환한다.
+따라서 검색 기반 상품 추천 시에는 `reason` 생성을 위한 추가 LLM 호출을 수행하지 않는다.
 
-이를 통해 추천 결과마다 별도의 LLM 호출을 수행하지 않아도 되므로 응답 시간을 단축하고 LLM 호출 비용을 줄일 수 있다.
+AI Server는 추천 결과로 `product_id`와 `reason`을 전달하며,
+상품명, 가격, 이미지 URL 등 Frontend 표시용 상품 상세 정보는 Backend가 `product_id`를 기준으로 Backend DB에서 조회한다.
 
-### Response
+---
+
+### 특수 오류 처리
+
+이 API는 `text/event-stream`을 사용하는 SSE API이므로 오류가 발생한 시점에 따라 처리 방식이 다르다.
+
+#### SSE 연결 시작 전 오류
+
+Request 검증, 인증, `chat_id` 형식 검증 등 스트림을 열기 전에 확인 가능한 오류는 일반 HTTP 오류 Response로 반환한다.
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `400` | `invalid_request` | `chat_id`, `user_id`, `message` 누락 또는 잘못된 타입 |
+| `404` | `chat_not_found` | Backend가 전달한 `chat_id`에 대한 대화 컨텍스트를 사용할 수 없는 경우 |
+| `503` | `recommendation_dependency_unavailable` | 추천 분기에서 Vector DB 또는 AI Product RDB를 사용할 수 없는 경우 |
 
 ```json
 {
-  "code": 200,
-  "message": "products_recommended",
+  "code": 404,
+  "message": "chat_not_found",
   "data": {
-    "products": [
-      {
-        "product_id": "0000001",
-        "reason": "차분한 블랙 컬러와 여유로운 실루엣이 특징인 미니멀 셔츠입니다."
-      },
-      {
-        "product_id": "0000002",
-        "reason": "부드러운 아이보리 컬러와 깔끔한 실루엣이 특징인 니트입니다."
-      },
-      {
-        "product_id": "0000003",
-        "reason": "단정한 디자인과 자연스러운 핏이 특징인 데일리 팬츠입니다."
-      }
-    ]
+    "chat_id": 123
   }
 }
 ```
 
----
+#### SSE 연결 후 오류
 
-### 3. 찜 목록 기반 상품 추천
+이미 `200 OK`와 `Content-Type: text/event-stream`으로 스트림이 시작된 후에는 HTTP Status를 다시 변경할 수 없다.
+
+따라서 스트림 처리 중 LLM 호출, 추천 검색, 상품 조회 등에 실패하면 `error` SSE 이벤트를 전송한 뒤 `done` 이벤트로 종료한다.
+
+```text
+event: error
+data: {"chat_id":123,"code":"recommendation_search_failed","message":"상품 추천 처리 중 오류가 발생했습니다."}
+
+event: done
+data: {"chat_id":123}
+```
+
+주요 `error` 이벤트 코드는 다음과 같이 정의한다.
+
+| error code | 발생 조건 |
+|---|---|
+| `llm_generation_failed` | 일반 대화 또는 상황 질문 생성 중 LLM 호출 실패 |
+| `recommendation_search_failed` | Query Embedding 또는 Vector DB 검색 실패 |
+| `product_metadata_lookup_failed` | AI Product RDB의 상품 metadata 또는 `description_summary` 조회 실패 |
+
+추천 처리 중 오류가 발생한 경우 불완전한 `products` 이벤트를 보내지 않는다.
+
+## 찜 목록 기반 상품 추천
 
 ### Endpoint
 
@@ -392,7 +554,7 @@ POST /api/v2/chat/wishlist-recommendation
 | 필드 | 타입 | 필수 | 제한 | 설명 |
 |---|---|---:|---|---|
 | `user_id` | Long | O | - | 사용자 ID |
-| `product_ids` | Array<String> | O | 10개 | 최근 찜 상품 ID 목록 |
+| `product_ids` | Array<String> | O | 정확히 10개 | 최근 찜 상품 ID 목록 |
 
 ### 처리 과정
 
@@ -402,34 +564,46 @@ Backend는 사용자의 찜 목록에서 최근 상품 10개를 조회하여 AI 
 
 AI Server는 전달받은 `product_ids`를 기준으로 AI 상품 RDB 및 Vector DB에서 각 상품의 색상, 카테고리, 상품 설명, embedding 정보를 조회한다.
 
-#### 1. 최빈 색상 기반 추천
+#### 1) 최빈 색상 기반 추천
 
 - 최근 찜 상품 중 가장 많이 등장한 색상을 계산한다.
 - 해당 색상과 관련된 찜 상품들의 embedding을 기반으로 대표 vector를 생성한다.
 - Vector DB에서 유사도 검색을 수행하여 최대 3개의 후보 상품을 선정한다.
 
-#### 2. 최빈 카테고리 기반 추천
+#### 2) 최빈 카테고리 기반 추천
 
 - 최근 찜 상품의 카테고리 중 가장 많이 등장한 카테고리를 계산한다.
 - 해당 카테고리와 관련된 찜 상품들의 embedding을 기반으로 대표 vector를 생성한다.
 - Vector DB에서 유사도 검색을 수행하여 최대 3개의 후보 상품을 선정한다.
 
-#### 3. 최종 추천 상품 선정
+#### 3) 최종 추천 상품 선정
 
 - 사용자가 이미 찜한 상품은 추천 결과에서 제외한다.
 - 최빈 색상 기반 추천과 최빈 카테고리 기반 추천 결과 사이의 중복 상품을 제거한다.
 - 최종적으로 최대 6개의 상품을 선정한다.
 - 중복 제거 및 검색 결과에 따라 실제 추천 개수는 6개 미만일 수 있다.
 
-#### 4. 상품별 개인화 추천 이유 생성
+#### 4) 상품별 개인화 추천 이유 생성
 
 찜 목록 기반 추천에서는 검색 기반 추천과 달리,
 사전에 저장된 상품 설명 요약본을 그대로 추천 이유로 사용하지 않는다.
 
 최종 추천 상품이 선정된 후 각 상품에 대해 다음 정보를 LLM에 전달한다.
 
-- 최근 찜 상품을 분석하여 파악한 사용자 선호 정보
-- 추천 상품의 이미지 분석을 통해 사전에 생성해 둔 상품 설명
+- 최근 찜 상품을 분석하여 파악한 사용자 취향 정보
+- 추천 상품의 이미지 특징을 기반으로 사전에 생성해 둔 상품 설명
+
+즉 찜 목록 기반 추천의 추천 이유는 다음 방식으로 생성한다.
+
+```text
+사용자 취향 정보
++
+추천 상품 설명
+↓
+LLM 호출
+↓
+개인화 추천 reason 생성
+```
 
 LLM은 사용자 정보와 추천 상품의 특징을 비교하여
 해당 상품을 사용자에게 추천하는 이유를 자연어 문장으로 생성한다.
@@ -474,6 +648,9 @@ LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있�
 
 따라서 찜 목록 기반 추천의 `reason`은 **각 사용자와 상품의 관계를 기반으로 요청 시점에 LLM이 생성하는 개인화된 추천 코멘트**이다.
 
+검색 기반 추천과 마찬가지로 AI Server는 `product_id`와 `reason`을 반환하며,
+상품명, 가격, 이미지 URL 등 실제 상품 상세 정보는 Backend가 `product_id`를 기준으로 Backend DB에서 조회한다.
+
 ### Response
 
 ```json
@@ -511,7 +688,7 @@ LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있�
 }
 ```
 
-### 두 추천 방식의 `reason` 생성 차이
+### 두 추천 방식의 `reason` 생성 차이 정리
 
 | 구분 | 검색 기반 상품 추천 | 찜 목록 기반 상품 추천 |
 |---|---|---|
@@ -522,9 +699,35 @@ LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있�
 | `reason`의 성격 | 상품 자체의 특징 설명 | 사용자에게 해당 상품을 추천하는 개인화된 이유 |
 | 데이터 출처 | `description_summary` | LLM 생성 Comment |
 | 최종 Response 필드 | `reason` | `reason` |
+
 ---
 
-## 4. 사용자 전신 이미지 검증
+### 특수 오류 처리
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `400` | `invalid_wishlist_products` | `product_ids`가 정확히 10개가 아니거나 중복/형식 검증에 실패한 경우 |
+| `404` | `wishlist_product_not_found` | 전달받은 `product_id` 중 AI Product RDB에서 조회할 수 없는 상품이 있는 경우 |
+| `422` | `recommendation_candidates_insufficient` | 유효한 후보를 생성했지만 중복 제거·품절 제외 후 추천 가능한 상품이 하나도 없는 경우 |
+| `502` | `wishlist_reason_generation_failed` | 최종 추천 상품 선정 후 개인화 `reason` 생성을 위한 LLM 호출에 실패한 경우 |
+
+`product_ids`는 Backend가 최근 찜 상품 10개를 선별하여 전달하는 계약이므로,
+10개 미만 또는 초과 요청은 `400 Bad Request`로 처리한다.
+
+추천 후보가 1개 이상 존재하면 최대 6개보다 적더라도 정상 성공 Response로 반환한다.
+후보가 0개인 경우에만 `422`로 처리한다.
+
+```json
+{
+  "code": 422,
+  "message": "recommendation_candidates_insufficient",
+  "data": {
+    "products": []
+  }
+}
+```
+
+## 사용자 전신 이미지 검증
 
 ### Endpoint
 
@@ -589,7 +792,41 @@ Body: <background-removed PNG binary>
 
 ---
 
-### 5. 동기 가상 피팅 요청
+### 특수 오류 처리
+
+전신 이미지 API는 **Request 형식 오류**와 **이미지 내용 검증 실패**를 구분한다.
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `400` | `invalid_image_request` | 이미지 파일 누락, 지원하지 않는 파일 형식, 이미지 디코딩 실패 |
+| `413` | `image_too_large` | 허용한 최대 업로드 크기를 초과한 경우 |
+| `422` | `body_image_validation_failed` | 파일 자체는 정상이나 전신 이미지 검증 기준을 통과하지 못한 경우 |
+| `500` | `image_processing_failed` | 검증 성공 후 배경 제거 또는 PNG 변환 처리 실패 |
+
+`422`는 서버 오류가 아니라 사용자가 다른 이미지를 다시 업로드해야 하는 검증 실패이다.
+
+```json
+{
+  "code": 422,
+  "message": "body_image_validation_failed",
+  "data": {
+    "pass": false,
+    "reason": "전신이 이미지에 충분히 포함되지 않았습니다."
+  }
+}
+```
+
+배경 제거 과정 자체에서 실패한 경우에는 다음처럼 처리한다.
+
+```json
+{
+  "code": 500,
+  "message": "image_processing_failed",
+  "data": null
+}
+```
+
+## V1 동기 가상 피팅 요청
 
 ### Endpoint
 
@@ -632,7 +869,7 @@ POST /api/v1/sync-fitting
 
 1. `product_id`를 기준으로 AI Product RDB에서 가상피팅 대상 상품의 이미지 URL을 조회한다.
 2. `main_category`를 이용하여 상의와 하의를 구분한다.
-3. 사용자 전신 이미지와 상품 이미지를 이용해 Replicate 가상피팅 모델을 호출한다.
+3. 사용자 전신 이미지와 상품 이미지를 이용해 Runware 가상피팅 작업을 요청한다.
 4. 설정된 최대 대기시간 동안 추론 결과를 기다린다.
 5. 성공 시 `llm_title`, `llm_comment`를 생성한다.
 6. `result_image_url`, `llm_title`, `llm_comment`를 동일한 HTTP Response로 반환한다.
@@ -644,7 +881,7 @@ POST /api/v1/sync-fitting
   "code": 200,
   "message": "fitting_succeeded",
   "data": {
-    "result_image_url": "https://replicate.delivery/.../result.jpg",
+    "result_image_url": "https://im.runware.ai/image/.../result.jpg",
     "llm_title": "차분한 미니멀 데이트룩",
     "llm_comment": "깔끔한 실루엣과 차분한 색감이 자연스럽게 어우러지는 코디입니다."
   }
@@ -655,7 +892,28 @@ POST /api/v1/sync-fitting
 
 ---
 
-### 6. 비동기 가상 피팅 요청
+### 특수 오류 처리
+
+V1은 Runware 동기 호출 결과를 동일 HTTP 요청에서 기다리므로
+외부 모델 실패와 timeout을 HTTP Response로 직접 반환한다.
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `404` | `product_not_found` | 요청한 `product_id`를 AI Product RDB에서 찾을 수 없는 경우 |
+| `422` | `invalid_fitting_combination` | 가상피팅에 사용할 수 없는 상품 조합 또는 category 조건인 경우 |
+| `502` | `fitting_model_failed` | Runware 동기 요청이 실패하거나 유효한 결과 이미지를 반환하지 못한 경우 |
+| `504` | `fitting_timeout` | 설정한 최대 대기시간 내 Runware 결과를 받지 못한 경우 |
+| `500` | `fitting_postprocess_failed` | 결과 이미지는 생성됐지만 LLM 제목/코멘트 생성 등 후처리에 실패한 경우 |
+
+```json
+{
+  "code": 504,
+  "message": "fitting_timeout",
+  "data": null
+}
+```
+
+## V2 비동기 가상 피팅 요청
 
 ### Endpoint
 
@@ -678,8 +936,7 @@ POST /api/v2/async-fitting
       "product_id": "5678111",
       "main_category": "BOTTOM"
     }
-  ],
-  "callback_url": "https://backend.example.com/api/v2/fittings/result"
+  ]
 }
 ```
 
@@ -692,16 +949,21 @@ POST /api/v2/async-fitting
 | `products` | Array<Object> | O | 피팅 대상 상품, 최소 1개 |
 | `products[].product_id` | String | O | 상품 ID |
 | `products[].main_category` | String | O | `TOP` 또는 `BOTTOM` |
-| `callback_url` | String | O | 비동기 작업 완료 후 AI가 결과를 전달할 Backend URL |
 
 ### 처리 과정
 
 1. `product_id`를 기준으로 AI Product RDB에서 가상피팅 대상 상품의 이미지 URL을 조회한다.
-2. Replicate Prediction을 생성하고 AI Server의 Webhook URL을 등록한다.
-3. Replicate가 반환한 `prediction_id`와 Backend에서 전달받은 `fitting_id`를 AI Server 내부에 매핑한다.
-4. 최종 추론 결과를 기다리지 않고 `202 Accepted`를 Backend에 반환한다.
-5. 이후 Replicate Webhook을 통해 최종 처리 상태를 수신한다.
-6. 최종 결과는 요청 시 전달받은 `callback_url`을 통해 Backend에 전달한다.
+2. AI Server가 UUID v4 형식의 `taskUUID`를 생성한다.
+3. `taskUUID`와 Backend에서 전달받은 `fitting_id`를 내부적으로 매핑한다.
+4. Runware 요청에 `taskUUID`와 AI Server의 `webhookURL`을 포함하여 비동기 가상피팅 작업을 요청한다.
+5. 최종 결과를 기다리지 않고 `202 Accepted`를 Backend에 반환한다.
+6. Runware Webhook을 통해 해당 `taskUUID`의 결과를 수신한다.
+7. Runware 비동기 처리가 성공하면 결과 이미지에 대해 후처리 및 LLM 제목/코멘트 생성을 수행한다.
+8. Runware 비동기 처리가 실패하면 **Runware 동기 방식으로 fallback하여 다시 가상피팅을 수행한다.**
+9. fallback 결과가 성공하면 해당 결과를 최종 결과로 사용한다.
+10. 최종 처리 결과는 Backend에 전달한다.
+
+V2의 fallback은 AI Server 내부 처리이므로 Backend는 별도의 동기 가상피팅 API를 다시 호출하지 않는다.
 
 ### Response
 
@@ -718,258 +980,362 @@ POST /api/v2/async-fitting
 
 ---
 
-### 7. Replicate 가상피팅 결과 Webhook 수신
+### 특수 오류 처리
+
+V2는 최초 요청 접수 단계와 비동기 실행 단계의 오류를 구분한다.
+
+#### 1) `202 Accepted` 반환 전 오류
+
+Runware 비동기 작업 자체를 등록하지 못한 경우에는 작업이 시작되지 않은 것이므로 HTTP 오류를 반환한다.
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `404` | `product_not_found` | 요청한 상품을 AI Product RDB에서 조회할 수 없는 경우 |
+| `502` | `async_fitting_submit_failed` | Runware 비동기 작업 생성 요청 자체가 실패한 경우 |
+| `500` | `fitting_task_mapping_failed` | `fitting_id`와 `taskUUID` 매핑 저장에 실패한 경우 |
+
+#### 2) `202 Accepted` 반환 후 오류
+
+`202 Accepted`를 반환한 뒤 발생한 Runware 비동기 실패는 기존 HTTP 요청의 오류 Status로 변경하지 않는다.
+
+- Runware 비동기 실패 → Runware 동기 fallback 실행
+- Runware 동기 fallback 성공 → 정상 최종 결과 전달
+- Runware 동기 fallback까지 실패 → 해당 `fitting_id`의 최종 상태를 `FAILED`로 처리하여 Backend에 전달
+
+최종 실패 시 내부 오류 코드는 다음과 같이 구분한다.
+
+| failure_code | 의미 |
+|---|---|
+| `RUNWARE_ASYNC_FAILED` | Runware 비동기 작업 실패 |
+| `RUNWARE_SYNC_FALLBACK_FAILED` | V2 Runware 동기 fallback까지 실패 |
+| `FITTING_POSTPROCESS_FAILED` | 최종 이미지 생성 이후 후처리 실패 |
+
+Backend에는 Runware 원본 오류 메시지를 그대로 노출하지 않고 서비스에서 관리하는 `failure_code`, `failure_reason`으로 변환하여 전달한다.
+
+## V3 비동기 가상 피팅 요청
 
 ### Endpoint
 
 ```http
-POST /api/v2/webhooks/replicate
+POST /api/v3/async-fitting
 ```
 
-### 호출 주체
-
-```text
-Replicate → AI Server
-```
-
-### Webhook Body 예시
+### Request Body
 
 ```json
 {
-  "id": "pred_abc123",
-  "model": "prunaai/p-image-try-on",
-  "status": "succeeded",
-  "input": {
-    "person_image": "https://example.com/person.png",
-    "garment_images": [
-      "https://example.com/top.png",
-      "https://example.com/bottom.png"
-    ]
-  },
-  "output": "https://replicate.delivery/.../result.jpg",
-  "error": null,
-  "completed_at": "2026-09-03T11:00:00Z"
+  "fitting_id": "fit_12345",
+  "user_image_url": "https://example.com/users/15/body-no-bg.png",
+  "products": [
+    {
+      "product_id": "1234333",
+      "main_category": "TOP"
+    },
+    {
+      "product_id": "5678111",
+      "main_category": "BOTTOM"
+    }
+  ]
 }
 ```
 
-### 주요 필드
+### Request Schema
 
-| 필드 | 타입 | 설명 |
-|---|---|---|
-| `id` | String | Replicate `prediction_id` |
-| `status` | String | Prediction 최종 상태 |
-| `output` | String / null | 성공 시 결과 이미지 URL |
-| `error` | Any / null | 실패 시 오류 정보 |
+| 필드 | 타입 | 필수 | 설명 |
+|---|---|---:|---|
+| `fitting_id` | String | O | Backend가 생성한 가상피팅 작업 ID |
+| `user_image_url` | String | O | 검증 및 저장된 사용자 전신 이미지 URL |
+| `products` | Array<Object> | O | 피팅 대상 상품, 최소 1개 |
+| `products[].product_id` | String | O | 상품 ID |
+| `products[].main_category` | String | O | `TOP` 또는 `BOTTOM` |
 
-### 성공 처리
+### 처리 과정
 
-1. `id(prediction_id)`로 내부 매핑 정보를 조회한다.
-2. 연결된 `fitting_id`를 확인한다.
-3. `output`에서 최종 이미지 URL을 가져온다.
-4. `llm_title`, `llm_comment`를 생성한다.
-5. `fitting_id`, `status`, `result_image_url`, `llm_title`, `llm_comment`를 Backend `callback_url`로 전달한다.
-
-### 실패 또는 취소 처리
-
-1. Replicate 오류 정보를 확인한다.
-2. AI Server 내부 오류 체계의 `failure_code`, `failure_reason`으로 변환한다.
-3. Backend에 `FAILED` 상태를 전달한다.
-
-### 중복 Webhook 처리
-
-동일한 `prediction_id`의 Webhook이 중복 수신될 가능성을 고려하여 **idempotent하게 처리**한다.
-
-이미 완료 처리한 `prediction_id`라면 동일 작업을 다시 실행하거나 Backend에 중복 결과를 저장하지 않도록 한다.
+1. `product_id`를 기준으로 AI Product RDB에서 가상피팅 대상 상품의 이미지 URL을 조회한다.
+2. AI Server가 UUID v4 형식의 `taskUUID`를 생성한다.
+3. `taskUUID`와 Backend에서 전달받은 `fitting_id`를 내부적으로 매핑한다.
+4. Runware에 비동기 가상피팅 작업을 요청하고 `202 Accepted`를 Backend에 반환한다.
+5. Runware Webhook을 통해 해당 `taskUUID`의 결과를 수신한다.
+6. Runware 비동기 처리가 성공하면 해당 결과를 사용한다.
+7. Runware 비동기 처리가 실패하면 **AI Server 내부의 Local IDM-VTON 모델로 fallback**하여 가상피팅을 다시 수행한다.
+8. fallback 결과가 성공하면 해당 결과를 최종 결과로 사용한다.
+9. 최종 이미지에 대해 `llm_title`, `llm_comment`를 생성한다.
+10. 최종 처리 결과는 Backend에 전달한다.
 
 ### Response
 
 ```json
 {
-  "code": 200,
-  "message": "webhook_received",
+  "code": 202,
+  "message": "fitting_request_accepted",
   "data": {
-    "prediction_id": "pred_abc123"
+    "fitting_id": "fit_12345",
+    "status": "PROCESSING"
   }
 }
 ```
 
 ---
 
-## 가상피팅 상세 흐름
+### 특수 오류 처리
 
-가상피팅 API는 처리 방식에 따라 V1 동기 방식과 V2 비동기 방식으로 구분한다.
-V1은 하나의 HTTP 요청 안에서 가상피팅 결과까지 반환하는 방식이며,
-V2는 장시간 모델 추론에 대응하기 위해 요청 접수와 결과 전달을 분리한 방식이다.
+V3 역시 최초 요청 접수 단계와 비동기 실행 단계의 오류를 구분한다.
 
-| 구분 | V1 동기 가상피팅 | V2 비동기 가상피팅 |
-|---|---|---|
-| Endpoint | `/api/v1/sync-fitting` | `/api/v2/async-fitting` |
-| 처리 방식 | 동기 | 비동기 |
-| 최초 응답 | 가상피팅 최종 결과 | `202 Accepted` |
-| `fitting_id` | 사용하지 않음 | Backend에서 생성 |
-| `prediction_id` | 별도 작업 관리에 사용하지 않음 | AI Server 내부에서 관리 |
-| Replicate Webhook | 사용하지 않음 | 사용 |
-| Backend Callback | 사용하지 않음 | 사용 |
-| 결과 전달 방식 | 최초 HTTP Response | 작업 완료 후 Callback |
-| 특징 | 구조가 단순하지만 요청 연결을 유지해야 함 | 장시간 추론에 안정적으로 대응 가능 |
+#### 1) `202 Accepted` 반환 전 오류
 
-### V1 동기 가상피팅 흐름
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `404` | `product_not_found` | 요청한 상품을 AI Product RDB에서 조회할 수 없는 경우 |
+| `502` | `async_fitting_submit_failed` | Runware 비동기 작업 생성 요청 자체가 실패한 경우 |
+| `500` | `fitting_task_mapping_failed` | `fitting_id`와 `taskUUID` 매핑 저장에 실패한 경우 |
 
-```mermaid
-sequenceDiagram
-    participant FE as Frontend
-    participant BE as Backend
-    participant AI as AI Server
-    participant RP as Replicate
+#### 2) `202 Accepted` 반환 후 오류
 
-    FE->>BE: 가상피팅 요청
+- Runware 비동기 실패 → Local IDM-VTON fallback 실행
+- Local IDM-VTON fallback 성공 → 정상 최종 결과 전달
+- Local IDM-VTON 실행까지 실패 → 해당 `fitting_id`의 최종 상태를 `FAILED`로 처리하여 Backend에 전달
 
-    BE->>AI: 동기 가상피팅 요청
-    Note right of BE: POST /api/v1/sync-fitting
+최종 실패 시 내부 오류 코드는 다음과 같이 구분한다.
 
-    AI->>AI: 상품 이미지 URL 조회
-    AI->>RP: 가상피팅 요청
+| failure_code | 의미 |
+|---|---|
+| `RUNWARE_ASYNC_FAILED` | Runware 비동기 작업 실패 |
+| `LOCAL_FITTING_FALLBACK_FAILED` | IDM-VTON fallback 실패 |
+| `LOCAL_FITTING_UNAVAILABLE` | 로컬 모델 또는 GPU 자원을 사용할 수 없음 |
+| `FITTING_POSTPROCESS_FAILED` | 결과 생성 이후 후처리 실패 |
 
-    RP-->>AI: 가상피팅 결과 반환
+Local IDM-VTON 실패의 내부 stack trace나 GPU 오류 메시지는 Backend에 그대로 노출하지 않는다.
 
-    AI->>AI: llm_title 및 llm_comment 생성
-    AI-->>BE: 최종 가상피팅 결과 반환
+## Runware 가상피팅 결과 Webhook 수신
 
-    BE-->>FE: 가상피팅 결과 반환
+### Endpoint
+
+```http
+POST /api/v2/webhooks/runware
 ```
 
-V1은 하나의 HTTP 요청 안에서 가상피팅 결과까지 반환하는 동기 방식이다.
+### 호출 주체
 
-Backend가 `/api/v1/sync-fitting`을 호출하면 AI Server는 Replicate의 추론 결과가
-완료될 때까지 요청을 유지한다.
+```text
+Runware → AI Server
+```
 
-추론이 완료되면 가상피팅 결과와 `llm_title`, `llm_comment`를 생성하여
-동일한 HTTP Response로 Backend에 반환한다.
+Runware 비동기 요청 시 AI Server가 `webhookURL`을 설정한다.
+작업이 완료되면 Runware가 해당 URL로 작업 결과를 HTTP POST로 전달한다.
 
-### V2 비동기 가상피팅 흐름
+Runware는 요청에 포함된 `taskUUID`를 응답에도 그대로 반환하므로,
+AI Server는 이를 이용해 내부 `fitting_id`를 조회한다.
+
+### Webhook Body
+
+성공한 이미지 작업의 Webhook은 다음과 같은 주요 값을 포함할 수 있다.
+
+```json
+{
+  "data": [
+    {
+      "taskType": "imageInference",
+      "taskUUID": "a770f077-f413-47de-9dac-be0b26a35da6",
+      "imageUUID": "550e8400-e29b-41d4-a716-446655440000",
+      "imageURL": "https://im.runware.ai/image/.../result.jpg",
+      "model": "<runware-model-id>",
+      "createdAt": "2026-09-09T00:30:00Z"
+    }
+  ]
+}
+```
+
+실제 응답에는 사용하는 Runware 모델과 요청 옵션에 따라 추가 필드가 포함될 수 있다.
+
+### 주요 필드
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `taskUUID` | String(UUID v4) | 요청/응답을 연결하는 Runware 작업 식별자 |
+| `imageUUID` | String | 생성된 이미지 식별자 |
+| `imageURL` | String | 성공 시 생성된 결과 이미지 URL |
+| `model` | String | 작업에 사용된 Runware 모델 식별자 |
+
+### 성공 처리
+
+1. Webhook `data` 배열의 `taskUUID`로 내부 매핑 정보를 조회한다.
+2. 연결된 `fitting_id`를 확인한다.
+3. `imageURL`에서 최종 가상피팅 결과 이미지 URL을 가져온다.
+4. `llm_title`, `llm_comment`를 생성한다.
+5. `fitting_id`, `status`, `result_image_url`, `llm_title`, `llm_comment`를 Backend의 `/api/v2/fittings/result`로 전달한다.
+
+### 실패 처리
+
+Runware 오류 응답은 `errors` 배열에 오류 정보를 포함할 수 있으며,
+오류 항목에는 `code`, `message`, `taskUUID` 등이 포함될 수 있다.
+
+AI Server는 Runware의 원본 오류를 Backend에 그대로 노출하지 않고
+서비스 내부 오류 체계의 `failure_code`, `failure_reason`으로 변환한다.
+
+### 중복 Webhook 처리
+
+Runware Webhook은 네트워크 재시도 등으로 동일 작업에 대해 중복 전달될 수 있다.
+
+동일한 `taskUUID`가 이미 완료 처리되었다면
+가상피팅 후처리와 Backend 결과 전달을 다시 실행하지 않는다.
+
+즉 같은 Webhook이 여러 번 들어와도 실제 가상피팅 결과 저장이나 후처리는 한 번만 수행하고,
+이미 처리된 요청에는 중복 작업 없이 정상 수신 응답만 반환한다.
+
+### Response
+
+Runware Webhook Endpoint는 빠르게 `2xx` 응답을 반환하여 수신을 확인한다.
+
+```json
+{
+  "code": 200,
+  "message": "webhook_received",
+  "data": {
+    "taskUUID": "a770f077-f413-47de-9dac-be0b26a35da6"
+  }
+}
+```
+
+---
+
+### 특수 오류 처리
+
+Webhook Endpoint는 Runware가 호출하는 외부 수신 Endpoint이므로 Backend → AI API와 오류 처리 목적이 다르다.
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `400` | `invalid_webhook_payload` | `taskUUID`가 없거나 Webhook Body 구조를 해석할 수 없는 경우 |
+| `401` | `invalid_webhook_source` | Webhook 출처 검증에 실패한 경우 |
+| `404` | `fitting_task_not_found` | 전달된 `taskUUID`에 대응하는 내부 작업을 찾을 수 없는 경우 |
+| `200` | `webhook_received` | 신규 Webhook 정상 수신 또는 이미 처리된 동일 `taskUUID`의 중복 Webhook 수신 |
+
+중복 Webhook은 오류로 처리하지 않는다.
+
+이미 완료된 `taskUUID`의 Webhook이 다시 도착하면 가상피팅 후처리와 Backend 결과 전달은 다시 실행하지 않고,
+Runware가 불필요하게 재전송하지 않도록 `200 OK`를 반환한다.
+
+```json
+{
+  "code": 200,
+  "message": "webhook_received",
+  "data": {
+    "taskUUID": "a770f077-f413-47de-9dac-be0b26a35da6"
+  }
+}
+```
+
+Webhook 처리 중 fallback 또는 후처리에서 문제가 발생하더라도,
+Webhook 수신 자체와 비동기 작업의 최종 성공/실패 상태는 구분해서 관리한다.
+Runware에 대한 Webhook 수신 Response와 Backend에 전달되는 가상피팅 최종 상태를 같은 오류로 취급하지 않는다.
+
+# 8. 가상피팅 상세 흐름
+
+가상피팅 API는 처리 전략에 따라 V1, V2, V3으로 구분한다.
+
+| 구분 | V1 | V2 | V3 |
+|---|---|---|---|
+| Endpoint | `/api/v1/sync-fitting` | `/api/v2/async-fitting` | `/api/v3/async-fitting` |
+| 기본 처리 | Runware 동기 | Runware 비동기 | Runware 비동기 |
+| 최초 응답 | 최종 결과 | `202 Accepted` | `202 Accepted` |
+| `fitting_id` | 사용하지 않음 | Backend에서 생성 | Backend에서 생성 |
+| `taskUUID` | 필수 아님 | Runware 비동기 작업 추적에 사용 | Runware 비동기 작업 추적에 사용 |
+| Runware Webhook | 사용하지 않음 | 사용 | 사용 |
+| fallback | 없음 | Runware 동기 | Local IDM-VTON |
+| 결과 전달 | 최초 HTTP Response | 비동기 처리 완료 후 Backend 전달 | 비동기 처리 완료 후 Backend 전달 |
+| 목적 | 단순한 동기 처리 | Runware 내부에서 안정성 확보 | 외부 서비스 장애 시 로컬 모델로 복구 가능 |
+
+### V1: Runware 동기
 
 ```mermaid
 sequenceDiagram
-    participant FE as Frontend
     participant BE as Backend
     participant AI as AI Server
-    participant RP as Replicate
+    participant RW as Runware
 
-    FE->>BE: 가상피팅 요청
+    BE->>AI: POST /api/v1/sync-fitting
+    AI->>AI: 상품 이미지 URL 조회
+    AI->>RW: Runware 동기 가상피팅 요청
+    RW-->>AI: 가상피팅 결과
+    AI->>AI: llm_title / llm_comment 생성
+    AI-->>BE: 최종 결과 반환
+```
+
+V1은 Runware 동기 방식만 사용한다.
+Runware 처리 결과가 완료될 때까지 HTTP 요청 연결을 유지하고,
+성공 시 결과 이미지와 LLM 제목/코멘트를 동일한 Response로 반환한다.
+
+### V2: Runware 비동기 + fallback Runware 동기
+
+```mermaid
+sequenceDiagram
+    participant BE as Backend
+    participant AI as AI Server
+    participant RW as Runware
 
     BE->>BE: fitting_id 생성
-    BE->>BE: 상태 PROCESSING 저장
+    BE->>AI: POST /api/v2/async-fitting
 
-    BE->>AI: 비동기 가상피팅 요청
-    Note right of BE: POST /api/v2/async-fitting
-
-    AI->>AI: 상품 이미지 URL 조회
-    AI->>RP: Prediction 생성
-    RP-->>AI: prediction_id 반환
-
-    AI->>AI: 작업 ID 매핑
+    AI->>AI: taskUUID 생성 및 fitting_id 매핑
+    AI->>RW: Runware 비동기 요청 + taskUUID + webhookURL
     AI-->>BE: 202 Accepted
 
-    RP->>AI: 결과 Webhook
-    AI->>AI: fitting_id 조회
+    RW->>AI: Webhook 결과
 
-    alt 가상피팅 성공
-        AI->>AI: LLM 결과 생성
-        AI->>BE: 성공 결과 Callback
-        BE->>BE: 상태 SUCCEEDED 저장
-        BE-->>AI: 200 OK
-    else 가상피팅 실패 또는 취소
-        AI->>AI: 실패 정보 생성
-        AI->>BE: 실패 결과 Callback
-        BE->>BE: 상태 FAILED 저장
-        BE-->>AI: 200 OK
+    alt Runware 비동기 성공
+        AI->>AI: 결과 후처리
+    else Runware 비동기 실패
+        AI->>RW: Runware 동기 fallback 요청
+        RW-->>AI: fallback 결과
     end
 
-    FE->>BE: 가상피팅 결과 조회
-    BE-->>FE: 저장된 결과 반환
+    AI->>AI: llm_title / llm_comment 생성
+    AI->>BE: 최종 결과 전달
 ```
 
-V2는 요청 접수와 결과 전달을 분리한 비동기 방식이다.
+V2에서는 먼저 Runware 비동기 방식을 사용한다.
 
-Backend는 가상피팅 작업을 식별하기 위한 `fitting_id`를 생성한 뒤
-`/api/v2/async-fitting`을 호출한다.
+Runware 비동기 처리에 실패하면 AI Server가 내부적으로 Runware 동기 방식으로 다시 요청한다.
+Backend는 fallback 여부를 판단하거나 별도의 API를 호출하지 않는다.
 
-AI Server는 Replicate Prediction 생성 후 `prediction_id`와 `fitting_id`를
-내부적으로 매핑하고, 최종 결과를 기다리지 않고 `202 Accepted`를 반환한다.
+### V3: Runware 비동기 + fallback Local IDM-VTON
 
-이후 Replicate Webhook으로 작업 완료 상태를 수신하면,
-AI Server는 연결된 `fitting_id`를 기준으로 결과를 Backend에 Callback으로 전달한다.
+```mermaid
+sequenceDiagram
+    participant BE as Backend
+    participant AI as AI Server
+    participant RW as Runware
+    participant LOCAL as Local IDM-VTON
 
-성공 시 결과 이미지와 LLM 결과를 전달하고,실패 또는 취소 시 실패 정보를 전달한다.
+    BE->>BE: fitting_id 생성
+    BE->>AI: POST /api/v3/async-fitting
 
-### 동기 / 비동기 방식 분리 이유
+    AI->>AI: taskUUID 생성 및 fitting_id 매핑
+    AI->>RW: Runware 비동기 요청 + taskUUID + webhookURL
+    AI-->>BE: 202 Accepted
 
-가상피팅 모델의 추론 시간은 요청과 외부 모델 처리 상황에 따라 달라질 수 있다.
+    RW->>AI: Webhook 결과
 
-V1에서는 구현 구조를 단순화하고 하나의 HTTP 요청으로 결과를 제공하기 위해
-동기 방식으로 가상피팅을 처리한다.
+    alt Runware 비동기 성공
+        AI->>AI: 결과 후처리
+    else Runware 비동기 실패
+        AI->>LOCAL: IDM-VTON fallback 실행
+        LOCAL-->>AI: fallback 결과
+    end
 
-하지만 모델 추론 시간이 길어질 경우 Backend와 AI Server 사이의 HTTP 연결을
-계속 유지해야 하며, 최대 대기시간을 초과할 경우 timeout이 발생할 수 있다.
+    AI->>AI: llm_title / llm_comment 생성
+    AI->>BE: 최종 결과 전달
+```
 
-이러한 문제를 보완하기 위해 V2에서는 비동기 처리 방식을 사용한다.
+V3에서도 기본적으로 Runware 비동기 방식을 사용한다.
 
-V2에서는 가상피팅 요청을 접수하면 `202 Accepted`를 먼저 반환하고,
-실제 모델 추론 결과는 Replicate Webhook과 Backend Callback을 이용하여
-별도로 전달한다.
+차이점은 Runware 비동기 처리 실패 시 외부 Runware를 다시 호출하지 않고,
+AI Server 내부에서 운영하는 **IDM-VTON 로컬 가상피팅 모델**로 fallback한다는 점이다.
 
-이를 통해 모델 추론 시간이 길어지더라도 하나의 HTTP 요청을 장시간 유지할 필요가 없으며,
-Backend는 `fitting_id`를 기준으로 가상피팅 작업의 진행 상태와 최종 결과를 관리할 수 있다.
+이를 통해 외부 가상피팅 서비스 장애 상황에서도 로컬 모델을 이용해 결과 생성을 계속 시도할 수 있다.
 
 ---
 
-## 오류 처리 정책
-
-### 1. 공통 오류
-
-| HTTP Status | message | 발생 예 |
-|---:|---|---|
-| `400 Bad Request` | `invalid_request` | 필수 필드 누락, 잘못된 enum, 잘못된 URL 형식 |
-| `422 Unprocessable Entity` | `body_image_validation_failed` | 이미지 형식은 정상이나 가상피팅에 부적합 |
-| `500 Internal Server Error` | `internal_server_error` | AI Server 내부 예외 |
-| `504 Gateway Timeout` | 정책에 따라 정의 | 동기 가상피팅 외부 모델 응답 대기시간 초과 |
-
-### 공통 오류 예시
-
-```json
-{
-  "code": 400,
-  "message": "invalid_request",
-  "data": null
-}
-```
-
-```json
-{
-  "code": 500,
-  "message": "internal_server_error",
-  "data": null
-}
-```
-
-### 2. 외부 AI 모델 오류 처리
-
-Replicate 호출 실패 시 Replicate의 원본 오류를 그대로 Backend에 노출하지 않고 내부 오류 코드로 변환한다.
-
-예시:
-
-```json
-{
-  "fitting_id": "fit_12345",
-  "status": "FAILED",
-  "failure_code": "FITTING_MODEL_FAILED",
-  "failure_reason": "Virtual fitting prediction failed."
-}
-```
-
----
-
-## 인증 및 권한 관리
+# 9. 인증 및 권한 관리
 
 AI Server는 사용자가 직접 호출하지 않고 Backend를 통해 호출하는 내부 API 구조를 사용한다.
 
@@ -977,8 +1343,8 @@ AI Server는 사용자가 직접 호출하지 않고 Backend를 통해 호출하
 |---|---|
 | Frontend → Backend | 기존 서비스 사용자 인증 사용 |
 | Backend → AI | 내부 API Key 또는 Bearer Token 적용 |
-| Replicate → AI Webhook | Webhook 요청의 출처 검증 |
-| AI → Backend Callback | 내부 API Key 또는 서버 간 인증 적용 |
+| Runware → AI Webhook | Webhook 요청의 출처 검증 |
+| AI → Backend 결과 전달 | 내부 API Key 또는 서버 간 인증 적용 |
 
 사용자의 로그인 상태와 `user_id`, `chat_id`, `fitting_id`에 대한
 소유권 검증은 Backend에서 수행한다.
@@ -988,38 +1354,39 @@ AI Server는 Request Body의 `user_id` 값만으로 사용자를 인증하지 �
 
 ---
 
-## API 호출 및 테스트
+# 10. API 호출 및 테스트
 
 현재 AI Server 구현 전 단계이므로 실제 API 호출 테스트는 수행하지 않았다.
 
 아래 Request/Response는 API 설계 명세를 기준으로 작성한 호출 예시이며,
 실제 서버 구현 완료 후 동일한 요청으로 API 테스트를 수행하고 실제 결과로 갱신할 예정이다.
 
-### 테스트 진행 상태
+## 테스트 진행 상태
 
 | API | 구현 상태 | 호출 테스트 | 비고 |
 |---|---|---|---|
-| LLM 응답 스트리밍 | 구현 예정 | 미실행 | 서버 구현 후 SSE 응답 확인 |
-| 검색 기반 상품 추천 | 구현 예정 | 미실행 | 추천 상품 및 reason 검증 예정 |
+| 대화 및 상품 추천 스트리밍 | 구현 예정 | 미실행 | token/products/done SSE 이벤트 및 추천 분기 검증 예정 |
 | 찜 목록 기반 상품 추천 | 구현 예정 | 미실행 | 최대 6개 추천 및 LLM reason 검증 예정 |
 | 사용자 전신 이미지 검증 | 구현 예정 | 미실행 | 검증 및 배경 제거 PNG 반환 확인 예정 |
-| 동기 가상피팅 | 구현 예정 | 미실행 | Replicate 연동 후 테스트 예정 |
-| 비동기 가상피팅 | 구현 예정 | 미실행 | Webhook / Callback 전체 흐름 테스트 예정 |
+| 동기 가상피팅 | 구현 예정 | 미실행 | Runware 연동 후 테스트 예정 |
+| V2 비동기 가상피팅 | 구현 예정 | 미실행 | Runware 비동기 + Runware 동기 fallback 테스트 예정 |
+| V3 비동기 가상피팅 | 구현 예정 | 미실행 | Runware 비동기 + Local IDM-VTON fallback 테스트 예정 |
 
 ---
 
-## 설계 효과
+# 11. 설계 효과
 
 본 AI API를 통해 기존 서비스 구조에 다음 기능이 추가되거나 강화된다.
 
 | 기능 | AI API의 역할 |
 |---|---|
-| 대화형 패션 추천 | 대화 문맥과 사용자 조건을 LangGraph State에 유지 |
+| 대화형 패션 추천 | 모든 채팅 입력을 하나의 SSE Endpoint로 받고 LangGraph State를 기반으로 대화·상황 질문·상품 추천을 판단 |
 | 검색 정확도 향상 | LLM 조건 추출 + Vector DB 유사도 검색 + metadata 필터링 |
 | 개인화 추천 | 최근 찜 상품의 색상/카테고리 성향을 추천에 반영 |
 | 가상피팅 입력 품질 향상 | 사용자 이미지 사전 검증 및 전처리 |
-| 실시간 가상피팅 | 동기 API를 통해 즉시 결과 제공 |
-| 장시간 작업 안정성 | 비동기 Prediction + Webhook + Callback 구조 적용 |
+| 실시간 가상피팅 | V1 Runware 동기 API를 통해 즉시 결과 제공 |
+| 비동기 처리 안정성 | V2/V3에서 Runware 비동기 작업과 Webhook 구조 적용 |
+| fallback 전략 | V2는 Runware 동기, V3는 Local IDM-VTON으로 실패 대응 |
 | 서비스 상태 일관성 | Backend의 `fitting_id`를 기준으로 가상피팅 작업 상태 관리 |
-| 외부 모델 추상화 | Replicate `prediction_id`와 오류를 AI Server 내부에서 관리 |
+| 외부 모델 추상화 | Runware `taskUUID`와 fallback 전략을 AI Server에서 관리 |
 | 사용자 경험 강화 | 결과 이미지와 함께 LLM 기반 코디 제목/설명 제공 |
