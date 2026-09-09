@@ -1,4 +1,4 @@
-# 컨테이너 기반 서비스 확장 및 운영 자동화 설계
+> # 컨테이너 기반 서비스 확장 및 운영 자동화 설계
 
 <details><summary><h2>1. 서비스 성장 상황 및 예상 Traffic 정의</h2></summary>
 <h3>1-1. 성장 상황 가정</h3>
@@ -343,7 +343,7 @@ Scale-Out은 인스턴스를 여러 대로 분산시켜 일부 장애 시에도 
 
 </details>
 
-<details><summary><h2>4. BE EC2 인스턴스 변경</h2></summary>
+<details><summary><h2>4. BE 인프라 확장 방향</h2></summary>
 
 패밀리 | 접두사 | vCPU : RAM 비율 | 주요 특징
 -- | -- | -- | --
