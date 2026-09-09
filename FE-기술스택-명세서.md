@@ -41,7 +41,7 @@
 | 패키지 관리 | pnpm | 팀원 간 동일한 의존성 설치 결과 필요 | `pnpm-lock.yaml`과 `packageManager` 필드를 기준으로 의존성 버전과 패키지 관리자 환경 통일 |
 | 라우팅 | TanStack Router | 상품·채팅방·가상 피팅 결과의 경로와 상품 검색 조건, 채팅 내 이동 대상 메시지 등의 URL 상태 | 경로와 검색 파라미터를 Route 단위의 타입 및 검증 스키마와 연결 |
 | 일반 HTTP | ky | Spring Boot의 일반 JSON API 호출 | API 기본 URL, 공통 헤더, 인증 정보 전달, 오류 처리, 재시도 및 타임아웃 구성 |
-| AI 스트리밍 | Fetch API + ReadableStream | 사용자 메시지를 POST로 전송하고 AI 답변을 생성되는 순서대로 표시 | 응답 본문을 점진적으로 읽고 스트리밍 요청의 취소·완료·오류 처리를 별도로 제어 |
+| AI 스트리밍 | ky + ReadableStream | 사용자 메시지를 POST로 전송하고 AI 답변을 생성되는 순서대로 표시 | 응답 본문을 점진적으로 읽고 스트리밍 요청의 취소·완료·오류 처리를 별도로 제어 |
 | 복합 폼 | React Hook Form | 회원가입과 사용자 기본 정보 입력 | 여러 필드의 입력값, 오류 및 제출 상태 관리 |
 | 런타임 검증 | Zod | 폼, API 요청·응답 및 AI 스트림 이벤트 검증 | TypeScript만으로 확인할 수 없는 실행 시점의 데이터 구조를 스키마로 검증 |
 | 스타일 | SCSS Modules + CSS Variables | 상태 변화가 많은 상품·채팅·가상 피팅 UI와 공통 디자인 값 | 컴포넌트 로직과 상태별 스타일을 분리하고 클래스 충돌을 방지하며 공통 디자인 값 관리 |
@@ -185,8 +185,7 @@ Node.js와 pnpm은 화면 구조를 결정하는 애플리케이션 기술은 �
 | 후보 | 장점 | 한계 |
 | --- | --- | --- |
 | TanStack Router | URL 경로와 검색 파라미터의 타입 안전성, 중첩 레이아웃, 파일 기반 라우팅 | React Router보다 학습할 개념과 초기 설정이 많음 |
-| React Router | 넓은 사용 사례와 풍부한 자료, 비교적 익숙한 API | 사용 방식에 따라 URL 검색 상태의 검증과 타입 연결을 별도로 구성해야 함
-URL 파싱, 검증 스키마, 타입 안전한 URL 생성과 화면 이동을 별도로 연결해야 한다. |
+| React Router | 넓은 사용 사례와 풍부한 자료, 비교적 익숙한 API | 사용 방식에 따라 URL 검색 상태의 검증과 타입 연결을 별도로 구성해야 함 URL 파싱, 검증 스키마, 타입 안전한 URL 생성과 화면 이동을 별도로 연결해야 한다. |
 
 ### 8.2 선정 근거
 
@@ -196,31 +195,55 @@ React Router보다 파일 기반 라우팅과 타입 생성에 관한 초기 설
 
 ## 9. HTTP 및 AI 스트리밍: ky + Fetch API
 
-### 9.1 일반 API: ky
+### 9.1 HTTP Client: ky
 
-| 후보 | 장점 | 한계 |
+서비스의 일반 REST API 통신을 위한 HTTP Client로 **Native Fetch API, ky, Axios**를 비교하였다.
+
+| 비교 기준 | Fetch API | ky | Axios |
+| --- | --- | --- | --- |
+| **특징** | 브라우저 표준 API | Fetch 기반 HTTP Client | 자체 추상화를 가진 HTTP Client |
+| **공통 요청/응답 처리** | Wrapper 직접 구현 | Hooks 제공 | Interceptor 제공 |
+| **JSON / Error 처리** | 직접 처리 필요 | 편의 기능 제공 | 편의 기능 제공 |
+| **401 Refresh** | 직접 구성 | Hooks로 구성 | Interceptor로 구성 |
+| **Timeout** | 직접 구성 | 지원 | 지원 |
+| **Retry** | 직접 구성 | 지원 | 지원 |
+| **Streaming Response** | `Response.body` 활용 | Fetch `Response.body` 활용 | 가능 |
+| **추가 의존성** | 없음 | 있음 | 있음 |
+| **구현·관리 범위** | 상대적으로 큼 | 상대적으로 작음 | 상대적으로 작음 |
+
+세 후보 모두 기능적으로 현재 요구사항을 충족할 수 있기 때문에 "가능/불가능"보다는 필요한 기능을 어느 정도 직접 구현해야 하는지와 현재 프로젝트에 적절한 추상화 수준인지를 중심으로 판단하였다.
+
+현재 프로젝트에는 Fetch API만으로도 모든 요구사항을 구현할 수 있지만, 사용 시 인증 갱신, 공통 에러 처리, Timeout 등 반복되는 HTTP 정책을 별도의 Wrapper로 직접 구현하고 관리해야 한다.
+
+Axios 역시 요구사항을 충족하지만, 현재 프로젝트에서는 Axios의 자체 요청·응답 모델과 풍부한 확장 기능을 필요로 하는 부분은 없다.
+
+AI 채팅에서는 생성 중인 응답을 점진적으로 표시하기 위해 `Response.body`의 `ReadableStream`을 직접 읽을 예정이다. Fetch 기반의 ky를 사용하면 `Request`, `Response`, `Headers`와 같은 웹 표준 HTTP 인터페이스를 기반으로 일반 REST API와 AI 스트리밍 요청을 처리할 수 있다.
+
+또한 `AbortController`와 `AbortSignal`을 이용한 웹 표준 요청 취소 방식도 그대로 사용할 수 있다.
+
+따라서 **Fetch API 기반의 통신 모델을 유지하면서 Hooks, Error 처리, Timeout 등의 편의 기능을 제공하여 공통 HTTP 코드의 구현 부담을 줄일 수 있는 ky를 HTTP Client로 선택한다.**
+
+---
+
+### 9.2 AI 스트리밍: ky + ReadableStream
+
+| 비교 기준 | POST + ReadableStream | EventSource |
 | --- | --- | --- |
-| ky | Fetch API를 기반으로 하며 `ky.create()`와 hooks를 통해 공통 URL, 인증 정보, 타임아웃 및 오류 처리 규칙을 구성할 수 있음 | Axios보다 인터셉터 기반 인증 처리 사례와 관련 생태계가 적음 |
-| Axios | 인터셉터와 환경별 어댑터를 제공하며 관련 문서와 사용 사례가 풍부함 | `AxiosResponse`, `AxiosError` 및 interceptor 등 Axios 고유의 요청·응답 모델에 의존함 |
+| **요청 방식** | POST 가능 | 기본적으로 GET |
+| **Request Body** | 사용자 메시지 및 조건 전달 가능 | POST body 전달에 부적합 |
+| **응답 처리** | `Response.body`의 데이터를 순차적으로 읽음 | SSE 이벤트를 자동으로 수신 |
+| **자동 재연결** | 직접 처리 | 기본 지원 |
+| **현재 AI 채팅 적합성** | **적합** | POST body가 필요한 현재 구조에는 부적합 |
 
-ky와 Axios 모두 서비스의 일반 JSON API와 이미지 업로드 요구사항을 충족하므로 기능상 무엇을 선택하든 큰 차이는 없다.
+AI 채팅은 사용자가 입력한 메시지와 추천 조건을 Request Body에 담아 POST 요청으로 전송하고, 생성되는 답변을 순차적으로 화면에 표시해야 한다.
 
-AI 채팅에서는 생성 중인 응답을 점진적으로 표시하기 위해 Fetch API가 반환하는 `Response.body`의 `ReadableStream`을 직접 읽을 예정이다. 일반 API에도 Fetch 기반의 ky를 사용하면 `Request`, `Response`, `Headers` 및 `AbortController`와 같은 웹 표준 요청·응답 모델을 공통으로 사용할 수 있어  통신 계층의 개념적 일관성을 유지할 수 있는 이점이 있기 때문에 일관성과 현재 요구사항에 필요한 기능 범위를 고려해 ky로 선정한다.
+`EventSource`는 SSE 이벤트 파싱과 자동 재연결을 지원하지만 기본적으로 GET 요청을 사용하므로, Request Body를 포함한 POST 요청이 필요한 현재 AI 채팅 API 구조에는 적합하지 않다.
 
-현재 프로젝트에는 기존 Axios 공통 모듈이나 Axios 전용 기능에 대한 의존성이 없으며, 필요한 기능을 ky의 공통 인스턴스와 hooks로 구성할 수 있다. 따라서 통신 계층의 개념적 일관성과 현재 요구사항에 필요한 기능 범위를 기준으로 ky를 선정한다.
+따라서 AI 채팅 요청 역시 **ky를 통해 POST 요청을 전송**한다.
 
-### 9.2 AI 스트리밍: Fetch API + ReadableStream
+ky는 Fetch API 기반이므로 요청 결과로 받은 Fetch `Response`의 `body`에 접근할 수 있으며, `Response.body`로 제공되는 `ReadableStream`을 직접 읽어 생성되는 답변을 순차적으로 화면에 반영한다.
 
-| 후보 | 적합한 경우 | 한계 |
-| --- | --- | --- |
-| Fetch API + ReadableStream | 사용자 메시지와 추천 조건을 POST body로 전송하고, 동일한 요청의 응답을 생성되는 순서대로 읽어야 하는 경우 | 스트림 데이터 파싱, 완료 신호, 사용자 취소 및 연결 오류 처리를 직접 구성해야 함 |
-| EventSource | GET 기반 SSE 연결을 장시간 유지하고 연결 종료 시 자동 재연결이 필요한 경우 | 기본 API에서는 POST body와 `Authorization` 같은 임의의 요청 헤더를 설정할 수 없음 |
-
-AI 채팅은 사용자가 입력한 메시지와 추천 조건을 POST body로 전송하고, 생성 중인 답변을 순차적으로 화면에 표시해야 한다. EventSource는 SSE 이벤트 파싱과 자동 재연결을 지원하지만 기본적으로 GET 요청을 사용하며, POST body와 임의의 요청 헤더를 설정할 수 없어 현재 요청 구조에는 적합하지 않다.
-
-따라서 AI 채팅은 Fetch API로 POST 요청을 보내고, 응답의 `Response.body`로 제공되는 `ReadableStream`을 읽어 생성 중인 답변을 화면에 반영한다. 일반 JSON API는 ky를 사용하고, 스트리밍 요청은 데이터 파싱, 완료 신호, 사용자 취소, 연결 오류 및 재시도 여부를 별도로 관리하기 위해 전용 모듈로 분리한다.
-
-Fetch API를 사용하는 경우 스트림 데이터의 경계와 완료·오류 신호를 직접 처리해야 한다. 또한 Spring Boot가 AI 서버의 부분 응답을 모아서 한 번에 반환하지 않고 브라우저까지 점진적으로 전달해야 한다. 서버 응답 형식과 이벤트 규칙은 백엔드 API 명세와 테크 스펙 작성하며 자세히 필요할 것 같습니다.
+스트리밍 응답은 일반 JSON API 응답과 달리 응답 전체가 완료될 때까지 기다리지 않고 데이터를 순차적으로 처리해야 하므로, 별도의 스트리밍 처리 모듈로 분리하여 관리한다.
 
 ## 10. 폼 및 런타임 검증: React Hook Form + Zod
 
@@ -269,6 +292,6 @@ Tailwind CSS도 요구사항을 충족할 수 있지만, 상태별 utility class
 
 LOOK DDAK 프론트엔드는 **TypeScript + React 19**를 기반으로 구축하고 개발 실행 환경은 **Node.js 24 LTS + pnpm**으로 통일한다.
 
-라우팅은 **TanStack Router**, 서버 상태는 **TanStack Query**를 사용한다. 일반 JSON API는 **ky**, AI 단방향 스트리밍은 **Fetch API + ReadableStream**으로 처리한다.
+라우팅은 **TanStack Router**, 서버 상태는 **TanStack Query**를 사용한다. 일반 JSON API는 **ky**, AI 단방향 스트리밍은 **ky + ReadableStream**으로 처리한다.
 
 복합 폼에는 **React Hook Form**, 폼·API 요청·응답 및 AI 이벤트의 런타임 검증에는 **Zod**를 사용한다. 스타일은 **SCSS Modules + CSS Variables**, 정적 분석과 포매팅은 **ESLint + Prettier**로 구성한다.
