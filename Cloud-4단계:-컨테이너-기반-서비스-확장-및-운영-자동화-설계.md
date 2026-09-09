@@ -331,6 +331,7 @@ Scale-Out은 인스턴스를 여러 대로 분산시켜 일부 장애 시에도 
 
 </details>
 
+<details><summary><h3>3.2. EC2 인스턴스</h3></summary>
 
 패밀리 | 접두사 | vCPU : RAM 비율 | 주요 특징
 -- | -- | -- | --
@@ -378,6 +379,8 @@ c8g.large | 2 | 4 GiB | Up to 12.5 Gigabit | EBS only | 0.08976
 c8g.xlarge | 4 | 8 GiB | Up to 12.5 Gigabit | EBS only | 0.17952
 c8g.2xlarge | 8 | 16 GiB | Up to 15 Gigabit | EBS only | 0.35904
 c8g.4xlarge | 16 | 32 GiB | Up to 15 Gigabit | EBS only | 0.71808
+
+</details>
 
 </details>
 
