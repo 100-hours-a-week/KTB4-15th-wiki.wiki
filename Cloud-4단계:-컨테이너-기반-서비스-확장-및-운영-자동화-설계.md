@@ -283,10 +283,10 @@ FastAPI(Python/uvicorn) | 500MB
     
 </details>
 
-<details><summary><h2>4. BE 인프라 확장 방향</h2></summary>
+<details><summary><h2>3. BE 인프라 확장 방향</h2></summary>
 
 
-<details><summary><h2>3. Scale-Up / Scale-Out 비교 및 선택 근거</h2></summary>
+<details><summary><h3>3.1. Scale-Up / Scale-Out</h3></summary>
 
 ### 현재 서비스에서 중시해야할 점
 
@@ -334,7 +334,6 @@ Scale-Out은 인스턴스를 여러 대로 분산시켜 일부 장애 시에도 
 
 </details>
 
-</details>
 
 패밀리 | 접두사 | vCPU : RAM 비율 | 주요 특징
 -- | -- | -- | --
@@ -386,9 +385,9 @@ c8g.4xlarge | 16 | 32 GiB | Up to 15 Gigabit | EBS only | 0.71808
 </details>
 
 
-<details><summary><h2>5. DB 인프라 확장 방향</h2></summary>
+<details><summary><h2>4. DB 인프라 확장 방향</h2></summary>
 
-<h3>5.1. DB 병목 지점 해결 방안</h3>
+<h3>4.1. DB 병목 지점 해결 방안</h3>
 <p>현재 v1 기준 RDS db.t3.micro를 사용중이며, 이 스펙에서의 한계지점 분석은 다음과 같다.</p>
 <p><code>사양</code></p>
 <ol>
