@@ -68,7 +68,7 @@ AI Server는 Backend에서 전달받은 요청을 기반으로 AI 기능을 수�
 
 AI Server는 기능에 따라 LLM, AI Product RDB, Vector DB, Runware를 사용한다.
 
-- LLM : 사용자 요청 해석, 대화 응답 생성, 가상피팅 결과 코멘트 생성
+- LLM : 사용자 요청 해석, 대화 응답 생성, 가상피팅 완료 이미지를 기반으로 `llm_title`, `llm_comment` 생성
 - AI Product RDB : 상품 metadata 및 AI 처리에 필요한 상품 정보 조회
 - Vector DB : 상품 설명 embedding 기반 유사도 검색
 - Runware : 가상피팅 기본 모델 추론
@@ -94,13 +94,19 @@ flowchart TD
     FE[Frontend] --> BE[Backend]
     BE -->|POST /api/v1/chat/stream| AI[AI Server]
     AI --> STATE[LangGraph State + 현재 message]
-    STATE --> JUDGE{Intent / 상황 조건 판단}
+    STATE --> JUDGE{Intent 판단}
 
     JUDGE -->|일반 대화| CHAT[LLM 응답]
-    JUDGE -->|추천 의도 + 상황 없음| ASK[상황 질문]
-    JUDGE -->|추천 의도 + 상황 있음| REC[상품 검색 및 추천]
+    JUDGE -->|상품 추천 의도| SUMMARY[현재 조건 요약 및 추천 확인]
+
+    SUMMARY -->|사용자 동의| REC[상품 검색 및 추천]
+    SUMMARY -->|사용자 거절 + 변경 조건 명시| UPDATE[조건 갱신]
+    SUMMARY -->|사용자 거절만 표현| ASK[변경 희망 사항 질문]
+
+    UPDATE --> SUMMARY
 
     CHAT --> SSE[SSE]
+    SUMMARY --> SSE
     ASK --> SSE
     REC --> SSE
 
@@ -217,7 +223,7 @@ Backend fitting_id
 
 | 구분 | Method | Endpoint | 호출 방향 | 기능 |
 |---|---|---|---|---|
-| 대화 및 상품 추천 스트리밍 | POST | `/api/v1/chat/stream` | Backend → AI | 대화 문맥을 기반으로 일반 대화·상황 질문·상품 추천을 판단하고 SSE로 반환 |
+| 대화 및 상품 추천 스트리밍 | POST | `/api/v1/chat/stream` | Backend → AI | 대화 문맥을 기반으로 일반 대화·추천 조건 확인·상품 추천을 판단하고 SSE로 반환 |
 | 찜 목록 기반 상품 추천 | POST | `/api/v2/chat/wishlist-recommendation` | Backend → AI | 최근 찜 상품을 기반으로 최대 6개 추천 |
 | 사용자 전신 이미지 검증 | POST | `/api/v1/validation/body-image` | Backend → AI | 전신 이미지 적합성 검증 및 전처리 |
 | V1 동기 가상피팅 | POST | `/api/v1/sync-fitting` | Backend → AI | Runware 동기 방식으로 처리 후 동일 HTTP Response로 결과 반환 |
@@ -378,33 +384,45 @@ AI Server가 `chat_id`에 연결된 LangGraph State와 현재 `message`를 함�
 
 1. `chat_id`를 기준으로 LangGraph State를 조회하거나 생성한다.
 2. 기존 State와 현재 `message`를 함께 분석한다.
-3. AI Server가 현재 사용자의 의도와 최소 필수 조건인 **상황(occasion)** 존재 여부를 판단한다.
+3. AI Server가 현재 사용자의 의도를 판단한다.
 4. 일반 대화인 경우 LLM 응답을 생성하여 `token` SSE 이벤트로 스트리밍한다.
-5. 상품 추천 의도이지만 상황 정보가 없는 경우 **상황만 다시 질문**하여 `token` 이벤트로 스트리밍한다.
-6. 상황 정보가 있으면 색상, 카테고리, 핏 등의 다른 조건이 없어도 상품 검색을 진행한다.
-7. 색상, 카테고리, 핏, 제외 조건 등은 사용자가 제공한 경우 검색 조건에 추가로 반영한다.
-8. 누적된 사용자 조건을 기반으로 검색 조건을 생성한다.
-9. 검색 조건을 embedding하여 query vector를 생성한다.
-10. Vector DB에 저장된 상품 설명 embedding과 유사도 검색을 수행한다.
-11. AI Product RDB의 metadata를 이용하여 카테고리, 색상, 가격, 품절 여부 등의 조건을 필터링한다.
-12. 최종 추천 상품을 최대 3개 선정한다.
-13. 각 상품의 `product_id`를 기준으로 AI Product RDB에 미리 저장된 `description_summary`를 조회하여 `reason`으로 사용한다.
-14. 추천 결과를 `products` SSE 이벤트로 반환한다.
-15. 모든 처리가 완료되면 `done` 이벤트를 반환한다.
+5. 상품 추천 의도인 경우 현재까지 파악된 조건을 요약하여 `"이 조건으로 추천해 드릴까요?"` 형태의 확인 응답을 `token` 이벤트로 스트리밍한다.
+6. 상황(occasion)이 비어 있더라도 이 단계에서는 별도의 추가 질문을 생성하지 않는다.
+7. 사용자가 요약 내용에 동의하면 현재까지 누적된 조건을 기준으로 검색을 진행한다.
+8. 사용자가 `"아니오"`처럼 거절 의사만 표현하고 변경 조건을 제시하지 않은 경우에만 `"어떤 걸 원하시나요?"`와 같이 변경 희망 사항을 질문한다.
+9. 사용자가 거절과 함께 변경 조건을 함께 제시한 경우 해당 조건을 State에 반영하고 다시 요약 확인 응답을 생성한다.
+10. 누적된 사용자 조건을 기반으로 검색 조건을 생성한다.
+11. 검색 조건을 embedding하여 query vector를 생성한다.
+12. metadata를 이용하여 카테고리, 색상, 가격, 품절 여부 등의 조건을 필터링한다.
+13. Vector DB에 저장된 상품 설명 embedding과 유사도 검색을 수행한다.
+14. 최종 추천 상품을 최대 3개 선정한다.
+15. 각 상품의 `product_id`를 기준으로 AI Product RDB에 미리 저장된 `description_summary`를 조회하여 `reason`으로 사용한다.
+16. 추천 결과를 `products` SSE 이벤트로 반환한다.
+17. 모든 처리가 완료되면 `done` 이벤트를 반환한다.
 
 ### SSE 이벤트
 
-#### 일반 대화 또는 상황 질문
+#### 상품 추천 조건 요약 및 확인
 
-상품 추천 의도인데 상황 정보가 없는 경우에는 다른 조건을 여러 개 묻지 않고,
-최소 필수 조건인 상황만 질문한다.
+상품 추천 의도인 경우 상황(occasion)이 비어 있더라도 즉시 추가 질문을 생성하지 않고,
+현재까지 파악된 조건을 요약하여 추천 진행 여부를 확인한다.
 
 ```text
 event: token
-data: {"chat_id":123,"content":"어떤 상황에서"}
+data: {"chat_id":123,"content":"지금까지 말씀해주신 조건으로"}
 
 event: token
-data: {"chat_id":123,"content":" 입을 옷을 찾고 있나요?"}
+data: {"chat_id":123,"content":" 추천해 드릴까요?"}
+
+event: done
+data: {"chat_id":123}
+```
+
+사용자가 `"아니오"`처럼 거절 의사만 표현하고 변경할 조건을 따로 말하지 않은 경우에만 변경 희망 사항을 질문한다.
+
+```text
+event: token
+data: {"chat_id":123,"content":"어떤 걸 원하시나요?"}
 
 event: done
 data: {"chat_id":123}
@@ -434,16 +452,24 @@ data: {"chat_id":123}
 
 ### 검색 기반 상품 추천 내부 처리
 
-채팅 중 상품 추천 조건이 충분하다고 판단된 경우 기존 검색 추천 로직을 내부적으로 실행한다.
+채팅 중 사용자가 요약된 추천 조건에 동의한 경우 기존 검색 추천 로직을 내부적으로 실행한다.
 
 ```text
-LangGraph State + 현재 message 
-→ 검색 조건 생성
-→ Query Embedding 생성
-→ Metadata Filtering
-→ Top 3 선정
-→ description_summary 조회
-→ products SSE
+LangGraph State + 현재 message
+        ↓
+검색 조건 생성
+        ↓
+Query Embedding 생성
+        ↓
+Metadata Filtering
+        ↓
+Vector DB 유사도 검색
+        ↓
+Top 3 선정
+        ↓
+description_summary 조회
+        ↓
+products SSE
 ```
 
 검색 기반 상품 추천의 `reason`은 추천 요청 시점에 새롭게 생성하지 않는다.
@@ -456,14 +482,20 @@ flowchart LR
     B --> C[상품 설명 생성]
     C --> D[상품 설명 요약본 생성]
     D --> E[(AI Product RDB 저장)]
-    C --> F[Embedding 생성]
-    F --> G[(Vector DB 저장)]
 ```
 
 즉 검색 기반 추천의 추천 이유 생성 방식은 다음과 같다.
 
 ```text
-이미지 특징 → 상품 설명 생성 → 상품 설명 요약본 description_summary 생성 → AI Product RDB에 사전 저장 → 추천 시 조회하여 reason으로 사용
+이미지 특징
+↓
+상품 설명 생성
+↓
+상품 설명 요약본 description_summary 생성
+↓
+AI Product RDB에 사전 저장
+↓
+추천 시 조회하여 reason으로 사용
 ```
 
 따라서 검색 기반 상품 추천 시에는 `reason` 생성을 위한 추가 LLM 호출을 수행하지 않는다.
@@ -515,7 +547,7 @@ data: {"chat_id":123}
 
 | error code | 발생 조건 |
 |---|---|
-| `llm_generation_failed` | 일반 대화 또는 상황 질문 생성 중 LLM 호출 실패 |
+| `llm_generation_failed` | 일반 대화, 추천 조건 요약 확인 또는 변경 희망 사항 질문 생성 중 LLM 호출 실패 |
 | `recommendation_search_failed` | Query Embedding 또는 Vector DB 검색 실패 |
 | `product_metadata_lookup_failed` | AI Product RDB의 상품 metadata 또는 `description_summary` 조회 실패 |
 
@@ -871,7 +903,7 @@ POST /api/v1/sync-fitting
 2. `main_category`를 이용하여 상의와 하의를 구분한다.
 3. 사용자 전신 이미지와 상품 이미지를 이용해 Runware 가상피팅 작업을 요청한다.
 4. 설정된 최대 대기시간 동안 추론 결과를 기다린다.
-5. 성공 시 `llm_title`, `llm_comment`를 생성한다.
+5. 가상피팅이 완료되면 최종 결과 이미지를 LLM 입력으로 사용하여 `llm_title`, `llm_comment`를 생성한다.
 6. `result_image_url`, `llm_title`, `llm_comment`를 동일한 HTTP Response로 반환한다.
 
 ### Response
@@ -887,9 +919,6 @@ POST /api/v1/sync-fitting
   }
 }
 ```
-
-> 동기 요청의 최대 대기시간 정책은 구현 환경에 맞게 설정한다.  
-
 ---
 
 ### 특수 오류 처리
@@ -958,12 +987,11 @@ POST /api/v2/async-fitting
 4. Runware 요청에 `taskUUID`와 AI Server의 `webhookURL`을 포함하여 비동기 가상피팅 작업을 요청한다.
 5. 최종 결과를 기다리지 않고 `202 Accepted`를 Backend에 반환한다.
 6. Runware Webhook을 통해 해당 `taskUUID`의 결과를 수신한다.
-7. Runware 비동기 처리가 성공하면 결과 이미지에 대해 후처리 및 LLM 제목/코멘트 생성을 수행한다.
+7. Runware 비동기 처리가 성공하면 해당 가상피팅 완료 이미지를 최종 결과 이미지로 사용한다.
 8. Runware 비동기 처리가 실패하면 **Runware 동기 방식으로 fallback하여 다시 가상피팅을 수행한다.**
-9. fallback 결과가 성공하면 해당 결과를 최종 결과로 사용한다.
-10. 최종 처리 결과는 Backend에 전달한다.
-
-V2의 fallback은 AI Server 내부 처리이므로 Backend는 별도의 동기 가상피팅 API를 다시 호출하지 않는다.
+9. fallback 결과가 성공하면 해당 가상피팅 완료 이미지를 최종 결과 이미지로 사용한다.
+10. 최종 가상피팅 완료 이미지를 LLM 입력으로 사용하여 `llm_title`, `llm_comment`를 생성한다.
+11. 최종 처리 결과는 Backend에 전달한다.
 
 ### Response
 
@@ -1056,10 +1084,10 @@ POST /api/v3/async-fitting
 3. `taskUUID`와 Backend에서 전달받은 `fitting_id`를 내부적으로 매핑한다.
 4. Runware에 비동기 가상피팅 작업을 요청하고 `202 Accepted`를 Backend에 반환한다.
 5. Runware Webhook을 통해 해당 `taskUUID`의 결과를 수신한다.
-6. Runware 비동기 처리가 성공하면 해당 결과를 사용한다.
+6. Runware 비동기 처리가 성공하면 해당 가상피팅 완료 이미지를 최종 결과 이미지로 사용한다.
 7. Runware 비동기 처리가 실패하면 **AI Server 내부의 Local IDM-VTON 모델로 fallback**하여 가상피팅을 다시 수행한다.
-8. fallback 결과가 성공하면 해당 결과를 최종 결과로 사용한다.
-9. 최종 이미지에 대해 `llm_title`, `llm_comment`를 생성한다.
+8. fallback 결과가 성공하면 해당 가상피팅 완료 이미지를 최종 결과 이미지로 사용한다.
+9. 최종 가상피팅 완료 이미지를 LLM 입력으로 사용하여 `llm_title`, `llm_comment`를 생성한다.
 10. 최종 처리 결과는 Backend에 전달한다.
 
 ### Response
@@ -1160,8 +1188,8 @@ AI Server는 이를 이용해 내부 `fitting_id`를 조회한다.
 
 1. Webhook `data` 배열의 `taskUUID`로 내부 매핑 정보를 조회한다.
 2. 연결된 `fitting_id`를 확인한다.
-3. `imageURL`에서 최종 가상피팅 결과 이미지 URL을 가져온다.
-4. `llm_title`, `llm_comment`를 생성한다.
+3. `imageURL`에서 최종 가상피팅 완료 이미지 URL을 가져온다.
+4. 해당 완료 이미지를 LLM 입력으로 사용하여 `llm_title`, `llm_comment`를 생성한다.
 5. `fitting_id`, `status`, `result_image_url`, `llm_title`, `llm_comment`를 Backend의 `/api/v2/fittings/result`로 전달한다.
 
 ### 실패 처리
@@ -1256,13 +1284,13 @@ sequenceDiagram
     AI->>AI: 상품 이미지 URL 조회
     AI->>RW: Runware 동기 가상피팅 요청
     RW-->>AI: 가상피팅 결과
-    AI->>AI: llm_title / llm_comment 생성
+    AI->>AI: 완료 이미지 기반 llm_title / llm_comment 생성
     AI-->>BE: 최종 결과 반환
 ```
 
 V1은 Runware 동기 방식만 사용한다.
 Runware 처리 결과가 완료될 때까지 HTTP 요청 연결을 유지하고,
-성공 시 결과 이미지와 LLM 제목/코멘트를 동일한 Response로 반환한다.
+성공 시 가상피팅 완료 이미지를 기반으로 LLM 제목/코멘트를 생성하고 동일한 Response로 반환한다.
 
 ### V2: Runware 비동기 + fallback Runware 동기
 
@@ -1288,7 +1316,7 @@ sequenceDiagram
         RW-->>AI: fallback 결과
     end
 
-    AI->>AI: llm_title / llm_comment 생성
+    AI->>AI: 완료 이미지 기반 llm_title / llm_comment 생성
     AI->>BE: 최종 결과 전달
 ```
 
@@ -1322,7 +1350,7 @@ sequenceDiagram
         LOCAL-->>AI: fallback 결과
     end
 
-    AI->>AI: llm_title / llm_comment 생성
+    AI->>AI: 완료 이미지 기반 llm_title / llm_comment 생성
     AI->>BE: 최종 결과 전달
 ```
 
@@ -1380,7 +1408,7 @@ AI Server는 Request Body의 `user_id` 값만으로 사용자를 인증하지 �
 
 | 기능 | AI API의 역할 |
 |---|---|
-| 대화형 패션 추천 | 모든 채팅 입력을 하나의 SSE Endpoint로 받고 LangGraph State를 기반으로 대화·상황 질문·상품 추천을 판단 |
+| 대화형 패션 추천 | 모든 채팅 입력을 하나의 SSE Endpoint로 받고 LangGraph State를 기반으로 대화·조건 요약 확인·상품 추천을 판단 |
 | 검색 정확도 향상 | LLM 조건 추출 + Vector DB 유사도 검색 + metadata 필터링 |
 | 개인화 추천 | 최근 찜 상품의 색상/카테고리 성향을 추천에 반영 |
 | 가상피팅 입력 품질 향상 | 사용자 이미지 사전 검증 및 전처리 |
@@ -1389,4 +1417,4 @@ AI Server는 Request Body의 `user_id` 값만으로 사용자를 인증하지 �
 | fallback 전략 | V2는 Runware 동기, V3는 Local IDM-VTON으로 실패 대응 |
 | 서비스 상태 일관성 | Backend의 `fitting_id`를 기준으로 가상피팅 작업 상태 관리 |
 | 외부 모델 추상화 | Runware `taskUUID`와 fallback 전략을 AI Server에서 관리 |
-| 사용자 경험 강화 | 결과 이미지와 함께 LLM 기반 코디 제목/설명 제공 |
+| 사용자 경험 강화 | 가상피팅 완료 이미지를 기반으로 생성한 LLM 코디 제목/설명을 함께 제공 |
