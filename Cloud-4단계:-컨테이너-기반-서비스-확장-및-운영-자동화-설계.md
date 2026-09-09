@@ -483,31 +483,13 @@ LIMIT 10;
 </code></pre>
 <p>찜 랭킹을 매 요청마다 계산하지 않고, 백그라운드 배치에서 주기적으로 계산한 뒤 Redis에 저장하는 방식</p>
 </li>
-<li>
-<p><strong>Read Replica 도입 — 채팅 검색</strong></p>
-<ul>
-<li>
-<p>복잡한 읽기 트래픽(채팅 검색)을 replica로 보내는 방향</p>
-</li>
-<li>
-<p>검색어가 매번 다르므로 미리 다 캐싱하기 어려운 구조 → replica로 분리</p>
-</li>
-<li>
-<p>db를 t3.medium으로 올린다고 가정하면,</p>
-<pre><code>4,096MB − 250MB(고정오버헤드) − 2,048MB(버퍼풀 50%, 공식 권장 하한) − 200MB(기타 글로벌 메모리 안전여유)
-= 1,598MB
-1,598 ÷ 1.39 ≈ 1,149개 안전 커넥션
-</code></pre>
-</li>
-<li>
-<p>다만 쓰기 부하는 줄이지 못하고, replica 에 최신 데이터가 늦게 보내질 수 있음</p>
-</li>
 </ul>
 </li>
 <li>
+
 <p>DB 인스턴스 스펙</p>
 <pre><code>1. 찜 랭킹은 Redis 캐싱으로 실시간 집계 제거
-2. 채팅 검색은 Read Replica로 분리
+2. 채팅 검색은 Read Replica로 분리 -- 고민중, 미정
 3. Primary DB에는 경량 CRUD 중심 쿼리만 남음
 4. 주요 쿼리는 인덱스를 타서 tmp_table_size를 거의 사용하지 않음
 5. V2 목표 DB QPS는 1,634 QPS
