@@ -387,7 +387,7 @@ c8g.4xlarge | 16 | 32 GiB | Up to 15 Gigabit | EBS only | 0.71808
 
 <details><summary><h2>4. DB 인프라 확장 방향</h2></summary>
 
-<h3>4.1. DB 병목 지점 해결 방안</h3>
+<details><summary><h3>4.1. DB 병목 지점 해결 방안</h3></summary>
 <p>현재 v1 기준 RDS db.t3.micro를 사용중이며, 이 스펙에서의 한계지점 분석은 다음과 같다.</p>
 <p><code>사양</code></p>
 <ol>
@@ -521,7 +521,7 @@ read_rnd_buffer_size: 0.250MB
 <li>메인 채팅 대화 기능쪽 DB 쿼리 개선 고려해보기</li>
 </ul>
 <!-- notionvc: 5f0fb544-8dbb-4898-91e3-98e5bb439129 -->
-
+</details>
 </details>
 
 
