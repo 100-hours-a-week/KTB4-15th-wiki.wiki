@@ -1,7 +1,7 @@
 ## 바로가기
 
-- [서비스 바로가기](서비스_URL)
-- [AI Repository](AI_REPOSITORY_URL)
+- ### [서비스 바로가기](서비스_URL)
+- ### [AI Repository](AI_REPOSITORY_URL)
 
 ---
 
