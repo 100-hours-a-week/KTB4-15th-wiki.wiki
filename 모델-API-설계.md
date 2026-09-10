@@ -1,12 +1,23 @@
 ## [API 명세서](https://docs.google.com/spreadsheets/d/1YdbOJV-dArVgpkopkFan-Zb9h85m2N2_MvXofYRC5Wg/edit?gid=2042086698#gid=2042086698)
 
-# 1. 설계 과제
+# 1. 설계 목적
 
-팀의 서비스 요구사항에 맞는 머신러닝 모델 API를 설계하고 구현한다.
+AI Server가 담당하는 기능을 안정적으로 제공하기 위한 API 구조와 서비스 간 연동 방식을 설계하는 것을 목적으로 한다.
 
-RESTful API를 이용하여 모델 예측 기능을 호출하기 위한 엔드포인트를 정의하고, 각 API의 입력 데이터 형식과 출력 결과 구조를 명확히 문서화한다. 또한 잘못된 입력, 외부 모델 호출 실패, 비동기 처리 실패 등에 대한 오류 처리 방안을 정의하고, Backend와 AI Server 사이의 인증 및 접근 제어 방안도 고려한다.
+Backend와 AI Server 사이의 역할과 호출 방향을 명확히 정의하고,
+LLM 기반 대화 및 상품 추천, 사용자 이미지 검증, 가상피팅과 같은 AI 기능을
+RESTful API를 통해 일관된 방식으로 제공할 수 있도록 각 Endpoint의 Request/Response 구조와 처리 흐름을 정의한다.
 
-AI Server 담당 기능 : 
+또한 장시간 소요될 수 있는 가상피팅 작업을 안정적으로 처리하기 위해
+동기·비동기 처리 방식과 Webhook 기반 결과 전달 구조를 설계하고,
+Runware 및 Local IDM-VTON을 활용한 fallback 전략을 통해 외부 모델 실패 상황에도 대응할 수 있도록 한다.
+
+이와 함께 AI Product RDB와 Vector DB를 활용한 상품 검색·추천 구조,
+Backend와 AI Server 간 상품 데이터 분리 및 동기화 방식,
+공통 오류 처리와 서버 간 인증 방식을 정의하여
+각 서비스의 책임을 분리하고 향후 기능 확장과 모델 변경에 대응하기 쉬운 구조를 구축하는 것을 목표로 한다.
+
+AI Server 담당 기능 :
 
 - LLM 기반 대화 및 사용자 요구 조건 해석
 - LangGraph State 기반 대화 문맥 유지
