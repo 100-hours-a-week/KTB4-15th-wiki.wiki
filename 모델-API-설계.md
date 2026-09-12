@@ -21,7 +21,6 @@ AI Server 담당 기능 :
 
 - LLM 기반 대화 및 사용자 요구 조건 해석
 - LangGraph State 기반 대화 문맥 유지
-- Vector DB 기반 상품 유사도 검색
 - Vector DB 기반 상품 metadata 필터링 및 유사도 검색
 - 사용자 전신 이미지 검증 및 전처리
 - Runware 및 로컬 IDM-VTON 기반 가상피팅
