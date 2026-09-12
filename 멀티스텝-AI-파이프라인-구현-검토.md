@@ -222,11 +222,11 @@ flowchart TB
     E1 --> F1[공통 특징 추출 및<br/>검색 Query 생성]
     E2 --> F2[공통 특징 추출 및<br/>검색 Query 생성]
 
-    F1 --> G1[Vector DB<br/>색상 Metadata Filter 적용]
-    F2 --> G2[Vector DB<br/>카테고리 Metadata Filter 적용]
+    F1 --> G1[Query Embedding 생성]
+    F2 --> G2[Query Embedding 생성]
 
-    G1 --> H1[Vector DB<br/>유사도 검색]
-    G2 --> H2[Vector DB<br/>유사도 검색]
+    G1 --> H1[Vector DB<br/>설명 기반 유사도 검색]
+    G2 --> H2[Vector DB<br/>설명 기반 유사도 검색]
 
     H1 --> I[추천 후보 통합]
     H2 --> I
@@ -247,17 +247,18 @@ flowchart TB
 | 찜 상품 정보 조회 | 최근 찜 상품에 대한 색상, 카테고리, 상품 설명 등의 정보를 조회한다. |
 | 선호 기준 분석 | 최근 찜 상품에서 가장 많이 등장한 색상과 카테고리를 각각 계산한다. |
 | 대상 상품 설명 분석 | 최빈 색상에 해당하는 찜 상품들과 최빈 카테고리에 해당하는 찜 상품들을 각각 선별하고, 각 그룹의 상품 설명을 비교하여 공통 특징을 추출한다. |
-| 검색 Query 생성 | 각 그룹에서 추출한 공통 특징을 바탕으로 Vector DB 유사도 검색에 사용할 검색 Query를 생성한다. |
-| Metadata Filter 적용 | 색상 기반 추천에는 최빈 색상, 카테고리 기반 추천에는 최빈 카테고리를 Vector DB metadata filter로 적용한다. |
-| Vector DB 검색 | 각 검색 Query와 metadata filter를 함께 사용하여 조건에 맞는 유사 상품을 검색한다. |
+| 검색 Query 생성 | 각 그룹에서 추출한 공통 특징을 바탕으로 상품 설명과의 의미적 유사도 검색에 사용할 검색 Query를 생성한다. |
+| Query Embedding 생성 | 생성한 검색 Query를 embedding하여 Vector DB 유사도 검색에 사용할 query vector를 생성한다. |
+| Vector DB 검색 | 각 query vector를 이용해 상품 설명과 의미적으로 유사한 상품을 검색한다. |
 | 후보 후처리 | 이미 찜한 상품과 중복 상품을 제외한다. |
 | 최종 추천 상품 선정 | 사용자에게 제공할 추천 상품을 결정한다. |
 | 상품 상세정보 조회 | 최종 선정된 상품의 `product_id`를 기준으로 AI Product RDB에서 상품명, 색상, 가격, 이미지 URL, 구매 링크 등 Frontend에 필요한 정보를 조회한다. |
 | LLM 추천 이유 생성 | 사용자 취향과 추천 상품의 특징을 비교하여 개인화된 LLM comment를 생성한다. |
 | 결과 반환 | 상품명, 색상, 가격, 이미지 URL, LLM comment, 구매 링크를 Backend에 전달한다. |
 
-> 이 구조에서는 검색 자체와 설명 생성을 분리한다.\
-상품 탐색은 Vector DB의 metadata filter와 유사도 검색을 통해 수행하고, 최종 선정된 상품의 상세정보는 AI Product RDB에서 조회한다. LLM은 사용자의 취향과 상품 간의 관계를 자연어로 설명하는 역할을 담당한다.\
+> 찜 상품의 색상과 카테고리는 Vector DB 검색 조건으로 다시 적용하지 않고, 사용자 취향을 분석할 찜 상품 그룹을 선별하는 기준으로 사용한다.\
+선별된 각 그룹의 상품 설명에서 공통 특징을 추출하고 이를 검색 Query로 구성한 뒤, 상품 설명과의 의미적 유사도를 기준으로 Vector DB 검색을 수행한다.\
+최종 선정된 상품의 상세정보는 AI Product RDB에서 조회하며, LLM은 사용자의 취향과 상품 간의 관계를 자연어로 설명하는 역할을 담당한다.\
 이를 통해 LLM만으로 상품을 직접 선택하는 것보다 실제 서비스의 상품 데이터 범위 안에서 추천 결과를 제어할 수 있다.
 
 ---
@@ -584,7 +585,7 @@ async def recommend_from_query(chat_id, query):
     # 6. 최종 추천 상품 선정
     selected = select_top_products(candidates)
 
-    # 7. AI Product RDB에서 Frontend용 상세정보 조회
+    # 8. AI Product RDB에서 Frontend용 상세정보 조회
     products = await product_repository.get_recommendation_details(
         product_ids=[product.id for product in selected]
     )
@@ -615,36 +616,38 @@ async def recommend_from_wishlist(product_ids):
     color_query = await build_common_feature_query(color_products)
     category_query = await build_common_feature_query(category_products)
 
-    # 5. Vector DB metadata filter + 유사도 검색
+    # 5. 검색 Query Embedding 생성
+    color_vector = await embedding_model.embed(color_query)
+    category_vector = await embedding_model.embed(category_query)
+
+    # 6. 상품 설명 기반 Vector 유사도 검색
     color_candidates = await vector_db.search(
-        query=color_query,
-        metadata_filter={"color": favorite_color}
+        vector=color_vector
     )
     category_candidates = await vector_db.search(
-        query=category_query,
-        metadata_filter={"category": favorite_category}
+        vector=category_vector
     )
 
-    # 6. 후보 통합 후 기존 찜 상품 / 중복 상품 제거
+    # 7. 후보 통합 후 기존 찜 상품 / 중복 상품 제거
     selected = select_wishlist_recommendations(
         color_candidates=color_candidates,
         category_candidates=category_candidates,
         exclude_ids=product_ids
     )
 
-    # 7. AI Product RDB에서 Frontend용 상세정보 조회
+    # 8. AI Product RDB에서 Frontend용 상세정보 조회
     products = await product_repository.get_recommendation_details(
         product_ids=[product.id for product in selected]
     )
 
-    # 8. 개인화 LLM comment 생성
+    # 9. 개인화 LLM comment 생성
     for product in products:
         product.llm_comment = await generate_recommendation_reason(
             wishlist_products=wishlist_products,
             product=product
         )
 
-    # 9. 상품명, 색상, 가격, 이미지 URL, LLM comment, 구매 링크 반환
+    # 10. 상품명, 색상, 가격, 이미지 URL, LLM comment, 구매 링크 반환
     return build_recommendation_response(products)
 ```
 
@@ -835,13 +838,14 @@ Chat, 찜 기반 추천 이유 생성, 가상피팅 코멘트 생성 과정에�
 - Chat 응답은 SSE 스트리밍으로 전달하여 체감 대기시간을 줄인다.
 - 불필요하게 긴 대화 문맥이 전달되지 않도록 LangGraph State와 Prompt 구성을 관리한다.
 
-### Vector DB Metadata Filter 및 유사도 검색
+### Vector DB 검색
 
-추천 과정에서는 검색 조건에 맞는 metadata filter를 적용한 뒤 Query Embedding을 기반으로 Vector DB 유사도 검색을 수행한다.\
+검색 기반 추천에서는 색상, 카테고리, 가격, 품절 상태 등의 명시 조건을 metadata filter로 적용한 뒤 Vector 유사도 검색을 수행한다.\
+찜 기반 추천에서는 색상과 카테고리를 기준으로 분석 대상 찜 상품을 먼저 선별하고, 선별된 상품 설명의 공통 특징을 기반으로 Vector 유사도 검색을 수행한다.\
 검색 후보가 많아지면 추천 응답 시간이 길어질 수 있다.
 
 > 대응 방안
-- 색상, 카테고리, 가격, 품절 상태 등 필요한 metadata filter를 검색 단계에서 적용한다.
+- 검색 기반 추천에서는 필요한 metadata filter를 검색 단계에서 적용한다.
 - Vector 검색 결과의 Top-K 개수를 적절히 제한한다.
 
 ### 가상피팅 모델 추론 시간
@@ -894,7 +898,8 @@ v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다�
 
 | 기능 | 오류가 발생할 수 있는 단계 |
 |---|---|
-| 추천 | 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 구성 |
+| 검색 기반 추천 | 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 구성 |
+| 찜 기반 추천 | 최빈 색상/카테고리 계산 → 대상 찜 상품 선별 → 상품 설명 비교 → 공통 특징 추출 → 검색 Query 구성 → Query Embedding 생성 → 설명 기반 Vector 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 구성 |
 | 가상피팅 | 상품 정보 조회 → Runware 요청 → Webhook 결과 처리 → Backend Webhook |
 
 따라서 오류가 발생한 지점을 빠르게 파악할 수 있으며, 특정 단계만 수정하거나 재처리할 수 있어 장애 원인 분석과 유지보수가 용이해진다.
@@ -935,7 +940,7 @@ AI 기능의 특성에 따라 서로 다른 멀티스텝 파이프라인을 구�
 
 - **Chat**: LangGraph State 조회 → 문맥 구성 → LLM → SSE 스트리밍
 - **검색 기반 추천**: 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → 추천 결과 반환
-- **찜 기반 추천**: 최빈 색상/카테고리 계산 → 해당 상품 설명 비교 → 공통 특징 추출 → Vector DB Metadata Filter 적용 → 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 생성 → 추천 결과 반환
+- **찜 기반 추천**: 최빈 색상/카테고리 계산 → 해당 기준의 찜 상품 선별 → 상품 설명 비교 → 공통 특징 추출 → 검색 Query 구성 → Query Embedding 생성 → 설명 기반 Vector 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 생성 → 추천 결과 반환
 - **Image Processing**: 이미지 입력 → 검증 → 전처리 → 검증된 이미지 제공
 - **Virtual Fitting**: 상품 정보 조회 → 입력 구성 → Runware 실행 → 가상피팅 이미지 생성 → 결과 이미지 기반 LLM 코디 정보 생성 → 결과 구성
 - **v2~v3 비동기 가상피팅**: Runware 비동기 요청 → 작업 상태 관리 → Webhook → 결과 결합 → Backend Webhook
