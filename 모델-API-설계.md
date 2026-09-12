@@ -1551,8 +1551,6 @@ AI Server는 Request Body의 `user_id` 값만으로 사용자를 인증하지 �
 
 # 11. 설계 효과
 
-본 AI API를 통해 기존 서비스 구조에 다음 기능이 추가되거나 강화된다.
-
 | 기능 | AI API의 역할 |
 |---|---|
 | 대화형 패션 추천 | 모든 채팅 입력을 하나의 SSE Endpoint로 받고 LangGraph State를 기반으로 대화·조건 요약 확인·상품 추천을 판단 |
