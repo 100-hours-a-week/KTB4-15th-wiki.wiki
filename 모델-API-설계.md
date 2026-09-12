@@ -159,8 +159,8 @@ AI Server와 Backend는 각각 별도의 상품 DB를 사용한다.
 각 서버의 목적에 맞는 데이터 구조를 독립적으로 관리한다.
 
 - AI Product RDB : 추천, 검색, 가상피팅 등 AI 기능에 필요한 상품 정보를 관리한다.
-예를 들어 상품 설명, 설명 요약본, 색상, 카테고리, 이미지 URL,
-가격, 품절 상태 등 AI 처리에 필요한 정보를 저장한다.
+예를 들어 상품명, 상품 설명, 설명 요약본, 색상, 카테고리, 이미지 URL,
+가격, 구매 링크, 품절 상태 등 AI 처리와 추천 결과 반환에 필요한 정보를 저장한다.
 
 - Backend DB : Frontend에 실제로 제공되는 상품 정보와
 서비스에서 사용하는 상품 데이터를 관리한다.
@@ -170,9 +170,10 @@ AI Server와 Backend는 각각 별도의 상품 DB를 사용한다.
 Backend가 AI Product RDB 구조에 의존하는 문제를 줄인다.
 
 가격이나 품절 상태처럼 양쪽에서 공통으로 사용하는 상품 정보가 변경되면,
-AI Server는 Backend의 상품 동기화 API를 호출하여 변경 내용을 전달한다.
+AI Server는 Backend가 제공하는 상품 동기화 API `PATCH /api/v1/internal/products`를 호출하여 변경 내용을 전달한다.
 
 Backend는 전달받은 `product_id`를 기준으로 Backend DB의 상품 정보를 갱신한다.
+이 Endpoint는 AI Server가 제공하는 API가 아니라 **Backend가 제공하고 AI Server가 호출하는 내부 API**이다.
 
 ---
 
@@ -236,6 +237,7 @@ Backend fitting_id
 |---|---|---|---|---|
 | 대화 및 상품 추천 스트리밍 | POST | `/api/v1/chat/stream` | Backend → AI | 대화 문맥을 기반으로 일반 대화·추천 조건 확인·상품 추천을 판단하고 SSE로 반환 |
 | 찜 목록 기반 상품 추천 | POST | `/api/v2/chat/wishlist-recommendation` | Backend → AI | 최근 찜 상품을 기반으로 최대 6개 추천 |
+| 상품 정보 동기화 | PATCH | `/api/v1/internal/products` | AI → Backend | AI Product RDB에서 변경된 상품 정보를 Backend Product DB에 부분 동기화 |
 | 사용자 전신 이미지 검증 | POST | `/api/v1/validation/body-image` | Backend → AI | 전신 이미지 적합성 검증 및 전처리 |
 | V1 동기 가상피팅 | POST | `/api/v1/sync-fitting` | Backend → AI | Runware 동기 방식으로 처리 후 동일 HTTP Response로 결과 반환 |
 | V2 비동기 가상피팅 | POST | `/api/v2/async-fitting` | Backend → AI | Runware 비동기 처리, 실패 시 Runware 동기 fallback |
@@ -407,9 +409,10 @@ AI Server가 `chat_id`에 연결된 LangGraph State와 현재 `message`를 함�
 12. metadata를 이용하여 카테고리, 색상, 가격, 품절 여부 등의 조건을 필터링한다.
 13. Vector DB에 저장된 상품 설명 embedding과 유사도 검색을 수행한다.
 14. 최종 추천 상품을 최대 3개 선정한다.
-15. 각 상품의 `product_id`를 기준으로 AI Product RDB에 미리 저장된 `description_summary`를 조회하여 `reason`으로 사용한다.
-16. 추천 결과를 `products` SSE 이벤트로 반환한다.
-17. 모든 처리가 완료되면 `done` 이벤트를 반환한다.
+15. 각 상품의 `product_id`를 기준으로 AI Product RDB에서 `product_name`, `color`, `price`, `image_url`, `purchase_url`, `description_summary`를 조회한다.
+16. 검색 기반 추천에서는 사전에 생성해 둔 `description_summary`를 `llm_comment`로 사용한다.
+17. 추천 상품의 `product_id`, `product_name`, `color`, `price`, `image_url`, `llm_comment`, `purchase_url`을 `products` SSE 이벤트로 반환한다.
+18. 모든 처리가 완료되면 `done` 이벤트를 반환한다.
 
 ### SSE 이벤트
 
@@ -448,7 +451,7 @@ event: token
 data: {"chat_id":123,"content":"조건에 맞는 상품을 찾아봤어요."}
 
 event: products
-data: {"chat_id":123,"products":[{"product_id":"0000001","reason":"차분한 네이비 컬러와 여유로운 실루엣이 특징인 셔츠입니다."},{"product_id":"0000002","reason":"깔끔한 디자인과 오버핏이 특징인 셔츠입니다."},{"product_id":"0000003","reason":"단정한 실루엣이 특징인 데일리 셔츠입니다."}]}
+data: {"chat_id":123,"products":[{"product_id":"0000001","product_name":"오버핏 코튼 셔츠","color":"NAVY","price":59000,"image_url":"https://example.com/products/0000001.jpg","llm_comment":"차분한 네이비 컬러와 여유로운 실루엣이 특징인 셔츠입니다.","purchase_url":"https://shop.example.com/products/0000001"},{"product_id":"0000002","product_name":"미니멀 드롭 숄더 셔츠","color":"BLUE","price":62000,"image_url":"https://example.com/products/0000002.jpg","llm_comment":"깔끔한 디자인과 오버핏이 특징인 셔츠입니다.","purchase_url":"https://shop.example.com/products/0000002"},{"product_id":"0000003","product_name":"데일리 레귤러 셔츠","color":"NAVY","price":55000,"image_url":"https://example.com/products/0000003.jpg","llm_comment":"단정한 실루엣이 특징인 데일리 셔츠입니다.","purchase_url":"https://shop.example.com/products/0000003"}]}
 
 event: done
 data: {"chat_id":123}
@@ -477,12 +480,14 @@ Vector DB 유사도 검색
         ↓
 Top 3 선정
         ↓
-description_summary 조회
+AI Product RDB 상품 상세 정보 조회
+        ↓
+description_summary → llm_comment 구성
         ↓
 products SSE
 ```
 
-검색 기반 상품 추천의 `reason`은 추천 요청 시점에 새롭게 생성하지 않는다.
+검색 기반 상품 추천의 `llm_comment`는 추천 요청 시점에 새롭게 생성하지 않는다.
 
 상품 데이터 수집 및 전처리 단계에서 다음 과정을 수행하여 미리 저장한다.
 
@@ -505,13 +510,23 @@ flowchart LR
 ↓
 AI Product RDB에 사전 저장
 ↓
-추천 시 조회하여 reason으로 사용
+추천 시 조회하여 llm_comment로 사용
 ```
 
-따라서 검색 기반 상품 추천 시에는 `reason` 생성을 위한 추가 LLM 호출을 수행하지 않는다.
+따라서 검색 기반 상품 추천 시에는 `llm_comment` 생성을 위한 추가 LLM 호출을 수행하지 않는다.
 
-AI Server는 추천 결과로 `product_id`와 `reason`을 전달하며,
-상품명, 가격, 이미지 URL 등 Frontend 표시용 상품 상세 정보는 Backend가 `product_id`를 기준으로 Backend DB에서 조회한다.
+최종 추천 상품이 선정되면 AI Server가 AI Product RDB를 조회하여 Frontend 표시와 구매 이동에 필요한 상품 정보를 함께 구성한다.
+Backend는 추천 결과를 다시 상품 DB에서 조합하지 않고, AI Server가 반환한 상품 정보를 Frontend에 전달할 수 있다.
+
+추천 상품 한 건에 포함되는 주요 값은 다음과 같다.
+
+- `product_id` : 상품 식별 및 후속 처리에 사용하는 ID
+- `product_name` : 상품명
+- `color` : 상품 색상
+- `price` : 상품 가격
+- `image_url` : 상품 이미지 URL
+- `llm_comment` : 추천 상품에 대한 LLM 기반 코멘트
+- `purchase_url` : 실제 상품 구매 페이지로 이동하기 위한 링크
 
 ---
 
@@ -559,7 +574,7 @@ data: {"chat_id":123}
 |---|---|
 | `llm_generation_failed` | 일반 대화, 추천 조건 요약 확인 또는 변경 희망 사항 질문 생성 중 LLM 호출 실패 |
 | `recommendation_search_failed` | Query Embedding 또는 Vector DB 검색 실패 |
-| `product_metadata_lookup_failed` | AI Product RDB의 상품 metadata 또는 `description_summary` 조회 실패 |
+| `product_metadata_lookup_failed` | AI Product RDB에서 상품명, 색상, 가격, 이미지 URL, 구매 링크 또는 `description_summary` 조회 실패 |
 
 추천 처리 중 오류가 발생한 경우 불완전한 `products` 이벤트를 보내지 않는다.
 
@@ -625,17 +640,17 @@ AI Server는 전달받은 `product_ids`를 기준으로 AI 상품 RDB 및 Vector
 - 최종적으로 최대 6개의 상품을 선정한다.
 - 중복 제거 및 검색 결과에 따라 실제 추천 개수는 6개 미만일 수 있다.
 
-#### 4) 상품별 개인화 추천 이유 생성
+#### 4) 상품별 개인화 LLM Comment 생성
 
 찜 목록 기반 추천에서는 검색 기반 추천과 달리,
-사전에 저장된 상품 설명 요약본을 그대로 추천 이유로 사용하지 않는다.
+사전에 저장된 상품 설명 요약본을 그대로 `llm_comment`로 사용하지 않는다.
 
 최종 추천 상품이 선정된 후 각 상품에 대해 다음 정보를 LLM에 전달한다.
 
 - 최근 찜 상품을 분석하여 파악한 사용자 취향 정보
 - 추천 상품의 이미지 특징을 기반으로 사전에 생성해 둔 상품 설명
 
-즉 찜 목록 기반 추천의 추천 이유는 다음 방식으로 생성한다.
+즉 찜 목록 기반 추천의 `llm_comment`는 다음 방식으로 생성한다.
 
 ```text
 사용자 취향 정보
@@ -644,13 +659,13 @@ AI Server는 전달받은 `product_ids`를 기준으로 AI 상품 RDB 및 Vector
 ↓
 LLM 호출
 ↓
-개인화 추천 reason 생성
+개인화 llm_comment 생성
 ```
 
 LLM은 사용자 정보와 추천 상품의 특징을 비교하여
 해당 상품을 사용자에게 추천하는 이유를 자연어 문장으로 생성한다.
 
-따라서 찜 목록 기반 추천의 `reason`은 요청 시점에
+따라서 찜 목록 기반 추천의 `llm_comment`는 요청 시점에
 LLM이 생성하는 개인화된 추천 코멘트이다.
 
 ```mermaid
@@ -666,7 +681,7 @@ flowchart LR
     F --> H[LLM]
     G --> H
 
-    H --> I[개인화 추천 이유 reason 생성]
+    H --> I[개인화 llm_comment 생성]
 ```
 
 예를 들어 사용자가 최근 미니멀한 무채색 상품과 여유로운 실루엣의 상품을 주로 찜했고, 추천된 상품의 설명이 다음과 같다고 가정한다.
@@ -682,16 +697,17 @@ flowchart LR
 여유로운 실루엣과 심플한 디자인이 특징이다.
 ```
 
-LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있다.
+LLM은 이를 바탕으로 다음과 같은 `llm_comment`를 생성할 수 있다.
 
 ```text
 최근 찜한 상품과 비슷한 여유로운 실루엣과 미니멀한 디자인을 가진 상품입니다.
 ```
 
-따라서 찜 목록 기반 추천의 `reason`은 **각 사용자와 상품의 관계를 기반으로 요청 시점에 LLM이 생성하는 개인화된 추천 코멘트**이다.
+따라서 찜 목록 기반 추천의 `llm_comment`는 **각 사용자와 상품의 관계를 기반으로 요청 시점에 LLM이 생성하는 개인화된 추천 코멘트**이다.
 
-검색 기반 추천과 마찬가지로 AI Server는 `product_id`와 `reason`을 반환하며,
-상품명, 가격, 이미지 URL 등 실제 상품 상세 정보는 Backend가 `product_id`를 기준으로 Backend DB에서 조회한다.
+최종 추천 상품이 선정되면 AI Server는 각 `product_id`를 기준으로 AI Product RDB에서
+`product_name`, `color`, `price`, `image_url`, `purchase_url`을 조회한다.
+이후 개인화된 `llm_comment`와 상품 정보를 함께 Backend에 반환한다.
 
 ### Response
 
@@ -703,44 +719,38 @@ LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있�
     "products": [
       {
         "product_id": "0000011",
-        "reason": "최근 찜한 상품과 비슷한 차분한 색감과 미니멀한 디자인을 가진 상품입니다."
+        "product_name": "오버핏 후드 집업",
+        "color": "IVORY",
+        "price": 69000,
+        "image_url": "https://example.com/products/0000011.jpg",
+        "llm_comment": "최근 찜한 상품과 비슷한 차분한 색감과 미니멀한 디자인을 가진 상품입니다.",
+        "purchase_url": "https://shop.example.com/products/0000011"
       },
       {
         "product_id": "0000012",
-        "reason": "최근 자주 선택한 여유로운 실루엣과 비슷해 편안한 스타일을 선호하는 취향에 잘 맞습니다."
-      },
-      {
-        "product_id": "0000013",
-        "reason": "최근 관심을 보인 카테고리와 유사하면서 깔끔한 디자인을 가진 상품입니다."
-      },
-      {
-        "product_id": "0000014",
-        "reason": "최근 찜한 무채색 계열 상품과 자연스럽게 어울리는 차분한 컬러의 상품입니다."
-      },
-      {
-        "product_id": "0000015",
-        "reason": "최근 선호한 미니멀한 분위기와 비슷하면서 활용도가 높은 상품입니다."
-      },
-      {
-        "product_id": "0000016",
-        "reason": "최근 찜한 상품에서 자주 나타난 스타일과 비슷한 특징을 가진 상품입니다."
+        "product_name": "미니멀 와이드 팬츠",
+        "color": "BLACK",
+        "price": 79000,
+        "image_url": "https://example.com/products/0000012.jpg",
+        "llm_comment": "최근 자주 선택한 여유로운 실루엣과 비슷해 편안한 스타일을 선호하는 취향에 잘 맞습니다.",
+        "purchase_url": "https://shop.example.com/products/0000012"
       }
     ]
   }
 }
 ```
 
-### 두 추천 방식의 `reason` 생성 차이 정리
+### 두 추천 방식의 `llm_comment` 생성 차이 정리
 
 | 구분 | 검색 기반 상품 추천 | 찜 목록 기반 상품 추천 |
 |---|---|---|
-| 추천 이유 생성 시점 | 상품 데이터 수집·전처리 단계 | 실제 추천 API 요청 처리 단계 |
-| 추천 이유 생성 방식 | 이미지 특징 → 상품 설명 → 요약본 생성 | 사용자 취향 정보 + 추천 상품 설명 → LLM |
+| `llm_comment` 생성 시점 | 상품 데이터 수집·전처리 단계 | 실제 추천 API 요청 처리 단계 |
+| `llm_comment` 생성 방식 | 이미지 특징 → 상품 설명 → 요약본 생성 | 사용자 취향 정보 + 추천 상품 설명 → LLM |
 | LLM 호출 | 상품 데이터 구축 시 수행 | 추천 요청 시 수행 |
 | 추천 시 추가 LLM 호출 | 없음 | 있음 |
-| `reason`의 성격 | 상품 자체의 특징 설명 | 사용자에게 해당 상품을 추천하는 개인화된 이유 |
+| `llm_comment`의 성격 | 상품 자체의 특징 설명 | 사용자에게 해당 상품을 추천하는 개인화된 이유 |
 | 데이터 출처 | `description_summary` | LLM 생성 Comment |
-| 최종 Response 필드 | `reason` | `reason` |
+| 최종 Response 필드 | `llm_comment` | `llm_comment` |
 
 ---
 
@@ -751,7 +761,7 @@ LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있�
 | `400` | `invalid_wishlist_products` | `product_ids`가 정확히 10개가 아니거나 중복/형식 검증에 실패한 경우 |
 | `404` | `wishlist_product_not_found` | 전달받은 `product_id` 중 AI Product RDB에서 조회할 수 없는 상품이 있는 경우 |
 | `422` | `recommendation_candidates_insufficient` | 유효한 후보를 생성했지만 중복 제거·품절 제외 후 추천 가능한 상품이 하나도 없는 경우 |
-| `502` | `wishlist_reason_generation_failed` | 최종 추천 상품 선정 후 개인화 `reason` 생성을 위한 LLM 호출에 실패한 경우 |
+| `502` | `wishlist_comment_generation_failed` | 최종 추천 상품 선정 후 개인화 `llm_comment` 생성을 위한 LLM 호출에 실패한 경우 |
 
 `product_ids`는 Backend가 최근 찜 상품 10개를 선별하여 전달하는 계약이므로,
 10개 미만 또는 초과 요청은 `400 Bad Request`로 처리한다.
@@ -768,6 +778,133 @@ LLM은 이를 바탕으로 다음과 같은 추천 이유를 생성할 수 있�
   }
 }
 ```
+
+## 상품 정보 동기화
+
+### Endpoint
+
+```http
+PATCH /api/v1/internal/products
+```
+
+### 호출 주체
+
+```text
+AI Server → Backend
+```
+
+이 Endpoint는 AI Server가 제공하는 API가 아니라 **Backend가 제공하고 AI Server가 호출하는 내부 API**이다.
+
+AI Product RDB에서 Backend와 공유해야 하는 상품 정보가 변경되면
+AI Server가 변경된 상품만 모아 Batch 방식으로 Backend에 전달한다.
+
+### Request Body
+
+```json
+{
+  "products": [
+    {
+      "product_id": "ABC1234",
+      "price": 59000,
+      "sold_out": true
+    },
+    {
+      "product_id": "DEF5678",
+      "price": 79000,
+      "sold_out": false
+    }
+  ]
+}
+```
+
+### Request Schema
+
+| 필드 | 타입 | 필수 | 설명 |
+|---|---|---:|---|
+| `products` | Array<Object> | O | 변경된 상품 목록. 최소 1개 |
+| `products[].product_id` | String | O | Backend Product DB에서 갱신할 상품 ID |
+| `products[].price` | Integer | 선택 | 변경된 상품 가격 |
+| `products[].sold_out` | Boolean | 선택 | 상품 품절 여부 |
+| `products[].color` | String | 선택 | 변경된 상품 색상 |
+| 기타 동기화 필드 | - | 선택 | AI/Backend 간 계약에 따라 추가로 동기화하는 상품 정보 |
+
+각 상품 객체에는 `product_id`와 함께 실제로 변경된 필드만 포함한다.
+해당 API는 기존 상품의 일부 필드를 갱신하는 목적이므로 `PATCH`를 사용한다.
+
+### 처리 과정
+
+1. AI Server는 상품 데이터 수집 또는 주기적인 갱신 과정에서 가격, 품절 여부 등 Backend와 공유하는 값의 변경 여부를 확인한다.
+2. 변경된 상품만 `products` 배열에 포함한다.
+3. AI Server가 Backend의 `PATCH /api/v1/internal/products`를 호출한다.
+4. Backend는 각 `product_id`를 기준으로 Backend Product DB의 기존 상품을 조회한다.
+5. Request에 포함된 필드만 부분 갱신한다.
+6. 처리 완료 후 실제 갱신된 상품 수를 `updated_count`로 반환한다.
+
+AI Server와 Backend는 상품 DB에 서로 직접 접근하지 않으며,
+이 API를 통해 양쪽에서 공통으로 사용하는 상품 정보를 동기화한다.
+
+### Response
+
+```json
+{
+  "code": 200,
+  "message": "products_updated",
+  "data": {
+    "updated_count": 2
+  }
+}
+```
+
+---
+
+### 특수 오류 처리
+
+상품 정보 동기화 Endpoint는 AI Server가 Backend를 호출하는 서버 간 API이므로,
+Backend에서 상품 조회 및 갱신 중 발생한 오류를 다음과 같이 구분한다.
+
+| HTTP Status | message | 발생 조건 |
+|---:|---|---|
+| `400` | `invalid_request` | `products`가 비어 있거나 `product_id`가 누락된 경우, 필드 타입이 잘못된 경우 |
+| `404` | `product_not_found` | AI Server가 전달한 `product_id`에 해당하는 상품을 Backend Product DB에서 찾을 수 없는 경우 |
+| `500` | `internal_server_error` | Backend Product DB 갱신 중 예상하지 못한 내부 오류가 발생한 경우 |
+
+#### 400 Bad Request
+
+```json
+{
+  "code": 400,
+  "message": "invalid_request",
+  "data": null
+}
+```
+
+#### 404 Product Not Found
+
+Backend Product DB에서 찾을 수 없는 상품이 있으면 해당 `product_id` 목록을 반환한다.
+
+```json
+{
+  "code": 404,
+  "message": "product_not_found",
+  "data": {
+    "product_ids": [
+      "ABC1234"
+    ]
+  }
+}
+```
+
+#### 500 Internal Server Error
+
+```json
+{
+  "code": 500,
+  "message": "internal_server_error",
+  "data": null
+}
+```
+
+---
 
 ## 사용자 전신 이미지 검증
 
@@ -804,7 +941,6 @@ image: <original image Blob / binary>
 | 1 | 전신이 이미지에 충분히 포함되어 있는가 |
 | 2 | 팔과 다리가 식별 가능한가 |
 | 3 | 이미지에 사람이 한 명만 존재하는가 |
-| 4 | 이미지가 지나치게 어둡지 않은가 |
 
 검증 성공 시 사용자 전신 이미지의 배경을 제거한다.
 배경이 제거된 이미지는 투명 배경을 유지할 수 있도록 PNG 형식으로 변환하며,
@@ -1382,7 +1518,7 @@ AI Server는 사용자가 직접 호출하지 않고 Backend를 통해 호출하
 | Frontend → Backend | 기존 서비스 사용자 인증 사용 |
 | Backend → AI | 내부 API Key 또는 Bearer Token 적용 |
 | Runware → AI Webhook | Webhook 요청의 출처 검증 |
-| AI → Backend 결과 전달 | 내부 API Key 또는 서버 간 인증 적용 |
+| AI → Backend 결과 전달 / 상품 정보 동기화 | 내부 API Key 또는 서버 간 인증 적용 |
 
 사용자의 로그인 상태와 `user_id`, `chat_id`, `fitting_id`에 대한
 소유권 검증은 Backend에서 수행한다.
@@ -1404,7 +1540,8 @@ AI Server는 Request Body의 `user_id` 값만으로 사용자를 인증하지 �
 | API | 구현 상태 | 호출 테스트 | 비고 |
 |---|---|---|---|
 | 대화 및 상품 추천 스트리밍 | 구현 예정 | 미실행 | token/products/done SSE 이벤트 및 추천 분기 검증 예정 |
-| 찜 목록 기반 상품 추천 | 구현 예정 | 미실행 | 최대 6개 추천 및 LLM reason 검증 예정 |
+| 찜 목록 기반 상품 추천 | 구현 예정 | 미실행 | 최대 6개 추천, 상품 상세 정보 및 개인화 LLM comment 반환 검증 예정 |
+| 상품 정보 동기화 | 구현 예정 | 미실행 | 변경 상품 Batch PATCH 및 updated_count 검증 예정 |
 | 사용자 전신 이미지 검증 | 구현 예정 | 미실행 | 검증 및 배경 제거 PNG 반환 확인 예정 |
 | 동기 가상피팅 | 구현 예정 | 미실행 | Runware 연동 후 테스트 예정 |
 | V2 비동기 가상피팅 | 구현 예정 | 미실행 | Runware 비동기 + Runware 동기 fallback 테스트 예정 |
@@ -1420,7 +1557,8 @@ AI Server는 Request Body의 `user_id` 값만으로 사용자를 인증하지 �
 |---|---|
 | 대화형 패션 추천 | 모든 채팅 입력을 하나의 SSE Endpoint로 받고 LangGraph State를 기반으로 대화·조건 요약 확인·상품 추천을 판단 |
 | 검색 정확도 향상 | LLM 조건 추출 + Vector DB 유사도 검색 + metadata 필터링 |
-| 개인화 추천 | 최근 찜 상품의 색상/카테고리 성향을 추천에 반영 |
+| 개인화 추천 | 최근 찜 상품의 색상/카테고리 성향을 추천에 반영하고 상품 상세 정보와 LLM Comment를 함께 반환 |
+| 상품 데이터 일관성 | AI Product RDB의 가격·품절 등 변경 정보를 Backend 내부 API로 동기화 |
 | 가상피팅 입력 품질 향상 | 사용자 이미지 사전 검증 및 전처리 |
 | 실시간 가상피팅 | V1 Runware 동기 API를 통해 즉시 결과 제공 |
 | 비동기 처리 안정성 | V2/V3에서 Runware 비동기 작업과 Webhook 구조 적용 |
