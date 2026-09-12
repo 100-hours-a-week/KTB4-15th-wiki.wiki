@@ -40,6 +40,8 @@ AI Server에서 외부 도구와 서비스를 사용하는 주요 시나리오�
 flowchart LR
 
     subgraph REC["검색 기반 상품 추천"]
+        direction TB
+
         R1[LangGraph State + 현재 message]
         R2[검색 조건 생성]
         R3[Query Embedding 생성]
@@ -48,25 +50,48 @@ flowchart LR
         R6[MySQL에서 description_summary 조회]
         R7[products SSE 반환]
 
-        R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7
+        R1 --> R2
+        R2 --> R3
+        R3 --> R4
+        R4 --> R5
+        R5 --> R6
+        R6 --> R7
     end
 
     subgraph WISH["찜 기반 상품 추천"]
-        W1[최근 찜 상품 10개]
-        W2[Qdrant metadata + embedding 조회]
-        W3[최빈 색상 / 카테고리 분석]
-        W4[관련 찜 상품 Embedding 활용]
-        W5[Qdrant 유사도 검색]
-        W6[기존 찜 상품 / 중복 제외]
-        W7[최종 추천 상품 선정]
-        W8[MySQL에서 추천 상품 설명 조회]
-        W9[OpenAI LLM]
-        W10[개인화 reason 생성]
+        direction TB
 
-        W1 --> W2 --> W3 --> W4 --> W5 --> W6 --> W7 --> W8 --> W9 --> W10
+        W1[최근 찜 상품 10개]
+        W2[최빈 색상 / 카테고리 계산]
+        W3[기준별 찜 상품 선별]
+        W4[MySQL에서 선별 상품 설명 조회]
+        W5[OpenAI LLM 공통 특징 추출]
+        W6[검색 Query 생성]
+        W7[Query Embedding 생성]
+        W8[Qdrant 설명 기반 유사도 검색]
+        W9[기존 찜 상품 / 중복 제거]
+        W10[parent_product_id 중복 제거]
+        W11[MySQL 상세정보 / 품절 여부 조회]
+        W12[품절 상품 제외]
+        W13[OpenAI LLM 개인화 comment 생성]
+
+        W1 --> W2
+        W2 --> W3
+        W3 --> W4
+        W4 --> W5
+        W5 --> W6
+        W6 --> W7
+        W7 --> W8
+        W8 --> W9
+        W9 --> W10
+        W10 --> W11
+        W11 --> W12
+        W12 --> W13
     end
 
     subgraph FIT["가상피팅"]
+        direction TB
+
         F1[상품 정보 조회]
         F2[Runware 가상피팅 실행]
         F3[가상피팅 완료 이미지 생성]
@@ -74,14 +99,24 @@ flowchart LR
         F5[llm_title / llm_comment 생성]
         F6[최종 결과 구성]
 
-        F1 --> F2 --> F3 --> F4 --> F5 --> F6
+        F1 --> F2
+        F2 --> F3
+        F3 --> F4
+        F4 --> F5
+        F5 --> F6
     end
+
+    REC ~~~ WISH
+    WISH ~~~ FIT
 ```
 
 > **찜 기반 추천 방식**
-1. Backend가 전달한 최근 찜 상품 10개의 `product_id`를 기준으로 Qdrant에서 색상·카테고리 metadata와 embedding을 조회한다.
-2. 이를 이용해 최빈 색상과 카테고리를 계산하고 관련 찜 상품의 embedding을 활용하여 유사 상품을 검색한다.
-3. 이후 기존 찜 상품과 중복 상품을 제외해 최종 추천 상품을 선정하고, 해당 상품의 설명을 MySQL에서 조회한 뒤 사용자 취향 정보와 함께 OpenAI LLM에 전달하여 개인화된 추천 이유(`reason`)를 생성한다.
+1. Backend가 전달한 최근 찜 상품 10개의 `product_id`를 기준으로 최빈 색상과 최빈 카테고리를 계산하고, 각 기준에 해당하는 찜 상품을 선별한다.
+2. 선별된 상품의 설명을 MySQL에서 조회한 뒤 OpenAI LLM을 이용해 반복적으로 나타나는 스타일·분위기·실루엣 등의 공통 특징을 추출하고 검색 Query를 생성한다.
+3. 생성한 Query를 embedding하여 Qdrant에서 상품 설명 기반 Vector 유사도 검색을 수행한다. 찜 기반 추천에서는 색상·카테고리를 추천 상품의 metadata filter로 사용하지 않는다.
+4. 검색 후보를 통합한 뒤 기존 찜 상품, 동일 `product_id`, 동일 `parent_product_id` 중복을 제거한다.
+5. 최종 후보의 상세정보와 품절 여부를 MySQL에서 조회하고 품절 상품을 제외한다.
+6. 판매 가능한 최종 추천 상품에 대해 사용자 찜 선호 정보와 추천 상품 설명을 OpenAI LLM에 전달하여 개인화된 `llm_comment`를 생성한다.
 
 > 외부 서비스의 사용 여부와 호출 순서는 AI Server 내부의 서비스 로직에서 결정한다.
 
@@ -192,7 +227,7 @@ OpenAI Embedding API는 Recommendation Module에서 상품 설명과 사용자 �
 
 - 검색 기반 추천의 사용자 Query Embedding 생성
 - 상품 설명 Embedding 생성
-- 찜 기반 추천에서 최근 찜 상품의 Embedding을 활용한 유사 상품 검색
+- 찜 기반 추천에서 공통 특징으로 생성한 검색 Query의 Embedding을 이용한 유사 상품 검색
 - Qdrant에서 의미적으로 유사한 상품을 검색하기 위한 vector 생성
 
 > **선택한 이유**
@@ -371,21 +406,34 @@ Qdrant는 유사한 상품을 찾는 역할을 담당하고, MySQL은 해당 상
 ```mermaid
 flowchart LR
     A[최근 찜 상품 10개]
-    B[Vector DB Client]
-    C[Qdrant metadata + embedding 조회]
-    D[최빈 색상 / 카테고리 분석]
-    E[관련 찜 상품 Embedding 활용]
-    F[Qdrant 유사도 검색]
-    G[기존 찜 상품 / 중복 제외]
-    H[최종 추천 상품 선정]
-    I[Product Repository]
-    J[MySQL에서 추천 상품 설명 조회]
-    K[LLM Client]
-    L[OpenAI]
-    M[개인화 reason 생성]
+    B[최빈 색상 / 카테고리 계산]
+    C[기준별 찜 상품 선별]
+    D[Product Repository]
+    E[MySQL에서 선별 상품 설명 조회]
+    F[LLM Client]
+    G[OpenAI 공통 특징 추출]
+    H[검색 Query 생성]
+    I[Embedding Client]
+    J[OpenAI Query Embedding]
+    K[Vector DB Client]
+    L[Qdrant 설명 기반 유사도 검색]
+    M[기존 찜 / product_id 중복 제거]
+    N[parent_product_id 중복 제거]
+    O[Product Repository]
+    P[MySQL 상세정보 / 품절 여부 조회]
+    Q[품절 상품 제외]
+    R[LLM Client]
+    S[OpenAI 개인화 llm_comment 생성]
+    T[최종 추천 결과]
 
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L --> M
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L --> M --> N --> O --> P --> Q --> R --> S --> T
 ```
+
+찜 기반 추천에서는 색상과 카테고리를 추천 상품의 metadata filter로 사용하지 않는다. 최근 찜 상품에서 최빈 색상과 최빈 카테고리를 계산한 뒤, 각 기준에 해당하는 찜 상품을 선별하고 해당 상품들의 설명을 비교하여 공통 특징을 추출한다.
+
+추출한 공통 특징으로 검색 Query를 생성하고 이를 embedding하여 Qdrant에서 상품 설명 기반 Vector 유사도 검색을 수행한다. 이후 기존 찜 상품과 동일 `product_id`, 동일 `parent_product_id` 중복을 제거한다.
+
+남은 후보는 MySQL에서 상세정보와 품절 여부를 조회하며, `sold_out = true`인 상품은 제외한다. 최종 판매 가능한 추천 상품에 대해서는 사용자 찜 선호 정보와 추천 상품 설명을 OpenAI LLM에 전달하여 개인화된 `llm_comment`를 생성한다.
 
 ### 비동기 가상피팅
 
