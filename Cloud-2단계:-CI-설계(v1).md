@@ -177,7 +177,7 @@ name: Lookddack Frontend CI
 
 on:
   pull_request:
-    branches: [ "develop", "hotfix" ]
+    branches: [ "develop", "main" ]
 
 jobs:
   test-and-build:
@@ -248,7 +248,7 @@ name: Lookddack BE CI (Docker-based)
 
 on:
   pull_request:
-    branches: [ "develop", "hotfix" ]
+    branches: [ "develop", "main" ]
 
 jobs:
   test-and-build:
@@ -291,7 +291,7 @@ name: Lookddack AI-BE CI (Docker-based)
 
 on:
   pull_request:
-    branches: [ "develop", "hotfix" ]
+    branches: [ "develop", "main" ]
 
 jobs:
   test-and-build:
