@@ -274,12 +274,20 @@
   - 예를들어 Nginx 만 띄울 경우에는 굳이 사용할 필요가 없지만 Nginx + Spring 등 여러 애플리케이션을 구동할 경우 필요성이 제기된다.
 - 여러대의 EC2를 사용하여 격리하면 되지 않나? → 비용이 증가한다.
 
+#### Docker 도입의 근거
+ 
+- 도커와 견줄만한 다른 후보군은 좀 애매하다 → podman
+- docker-compose 사용을 통한 빠른 배포를 위해 관리지점 통일
+- AWS 생태계와 밀접하게 연관 → 문서들도 다 도커기준으로 적혀있음
+
+**→ Docker를 사용하여 컨테이너를 서빙하는 방식으로 운영**
+
 </details>
 
 <details>
 <summary><h3>2-4.</h3> <h3> VPC 내부 인스턴스 배치 </h3></summary><br>
 
-Public Subnet과 Private Subnet의 차이
+### Public Subnet과 Private Subnet의 차이
 
 - Subnet의 라우팅 테이블에 인터넷 게이트웨이로 향하는 경로가 존재 하는가
 
@@ -301,13 +309,12 @@ Public Subnet과 Private Subnet의 차이
    - 유의해야 할 점
      - _퍼블릭 서브넷에 퍼블릭 IP를 할당하여 인스턴스를 위치시키기 때문에 포트가 열려있다면 누구나 해당 포트를 통해 공격할 수 있다. 따라서 접속을 위한 포트, 요청 처리를 위한 포트에 대한 관리를 보안그룹을 통해 철저하게 해야 한다._
 
+**Frontend, Backend → Public Subnet에 배치**
+
 </details>
 
 <details>
-<summary><h3>2-5.</h3> <h3> FE 배포 </h3></summary><br>
-
-
-### 1-1. FE
+<summary><h3>2-5.</h3> <h3> Frontend </h3></summary><br>
 
 #### 요구사항
 - **SSR 필요**
@@ -398,66 +405,57 @@ Vercel과 Github Pages는 비용 측면에서 필요성이 낮고, CloudFront + 
 </details>
 
 <details>
-<summary><h3>2-6.</h3> <h3> BE/AI EC2 </h3></summary><br>
- 
-- public subnet 위치
-- EC2 1대 — FinOps 우선 고려, 현재 트래픽(피크 RPS 3.92, QPS 9.5) 감당하기에도 1대로 충분할 것으로 판단
-  - AI 처리(LLM 호출, VTON 요청)를 비동기(async)로 구현이 맞는지? — CPU 부하 분산
-- EC2 노출 port는 BE 컨테이너로 제한 → AI쪽이 외부에 열려있을 이유 X
-  - 모든 인바운드 트래픽은 BE 서버를 거친다.
-#### Nginx 여부
- 
-지금 상황에 필요 없을거라는 판단
- 
-- 경로 라우팅을 한다고 해도(BE/AI) CDN이 가능
-- TLS 처리 → CDN에서 가능 — CDN ↔ EC2는? HTTPS로 처리해도 괜찮을지
-- 로드밸런싱도 지금 필요X
-- 느린 연결 버퍼링 처리 → v1에서 가정한 트래픽은 병목이 될 가능성 X → 충분히 Spring Boot로 처리 가능
-→ 다만 보안 및 연결 관리 디테일을 Spring Boot(BE)/FastAPI(AI) 쪽에서 직접 신경 써야 하긴 함
- 
-#### Docker 도입의 근거
- 
-- 도커와 견줄만한 다른 후보군은 좀 애매 → podman
-- docker-compose 사용을 통한 빠른 배포를 위해 관리지점 통일
-- AWS 생태계와 밀접하게 연관 → 문서들도 다 도커기준으로 적혀있음
-#### EC2 spec — t3.medium
- 
-- 현재 초기 스타트업에서 유저 데이터를 많이 빠르게 모으려는 상황 → 금액을 아끼는 것도 중요하지만, 안정적인 서빙으로 꾸준히 배포되어야 함
-  | 항목 | 예상 메모리 |
-  | --- | --- |
-  | OS(Amazon Linux) + Docker 데몬 | ~300~400MB |
-  | Spring Boot(JVM) — 힙+메타스페이스+스레드스택+코드캐시 | ~700MB~1.2GB |
-  | FastAPI(Python/uvicorn) | ~300~500MB |
-  | **합계(휴지 상태 기준)** | **약 1.3~2.1GB** |
-  - Spring Boot의 JVM이 어느정도 일지 정확히 모르는상황 → t3.small은 계산시 메모리가 조금 타이트하다는 상황
-  - t3.small을 통해 비용을 아끼는걸 위해 EC2 장애 확률을 조금이라도 가지고 있는건 리스키하다고 생각
-  → 이부분은 안정적인 서빙을 위해 t3.medium 유지
+<summary><h3>2-6.</h3> <h3> Backend </h3></summary><br>
+
+#### 백엔드 구성 요소
+1. SpringBoot
+2. FastAPI
+3. Crawling Batch Job
+
+#### 1. SpringBoot, FastAPI(요청 처리 서버)
+- 현재 사용자 규모가 작아 높은 처리 성능이나 대규모 트래픽 대응이 요구되지 않는다.
+- FastAPI는 사용자와 직접적으로 통신하지 않는다. 따라서 내부 통신만 이용할 것이다. 인스턴스를 분리한다면 Private Subnet에 두어야 의미가 있을텐데 이렇게 한다면 NAT Gateway를 추가하여야 한다. 이는 비용의 증가이므로 SpringBoot와 같은 인스턴스에 두어 Docker Network로 통신하도록 한다.
+- Spring Boot, FastAPI를 각각 별도의 EC2에 배치할 경우 서버 비용과 관리 대상이 증가한다.
+
+**→결론 : SpringBoot와 FastAPI는 같은 인스턴스 내에 둔다.**
+
+#### 2. Crawling Batch Job(크롤링 잡)
+
+**ECS Fargate 도입 고려**
+
+1. 서버리스 컴퓨팅
+- EC2 인스턴스를 직접 프로비저닝/관리할 필요가 없다. 
+- OS 패치, 커널 업데이트, 인스턴스 용량 계획 등 서버 관리 작업이 사라진다.
+2. 세밀한 리소스 과금 (초 단위)
+- vCPU/메모리를 태스크 정의에서 지정한 조합대로만 과금 (예: 0.5vCPU/1GB, 1vCPU/2GB 등 정해진 조합)초 단위로 과금한다. 
+- 상시 유휴 인스턴스 비용이 없다.
+3. 스케줄링 작업 지원
+- EventBridge Scheduler/Rule로 cron 표현식 기반 주기 실행 트리거가 가능하다.
+
+크롤링 작업은 실행 시에는 많은 리소스가 소모되는 작업이다. 하지만 실행이 끝난다면 리소스를 전혀 소모하지 않는다. 이런 상황에서 EC2의 유휴 자원이 많아지는 것은 비용적으로 큰 낭비가 된다. 
+
+**비용 산정**
+
+조건
+- 태스크 수: 1개
+- vCPU: 2
+- 메모리: 4GB
+- 실행 시간: 하루 1시간(3,600초)
+- 기간: 30일
+
+총 vCPU 요금 = (태스크 수) x (vCPU 수) x (CPU-초당 요금) x (일별 CPU 지속 시간(초)) x (일 수)
+총 vCPU 요금 = 1 x 2 x 0.000011244 x 3,600 x 30 = 2.43 USD
+총 메모리 요금 = (태스크 수) x (GB 단위 메모리) x (GB당 가격) x (일별 메모리 지속 시간(초)) x (일 수)
+총 메모리 요금 = 1 x 4 x 0.000001235 x 3,600 x 30 = 0.53 USD
+총 스토리지 요금 = 기본 제공 20GB 이내로 사용한다고 가정 → 0 USD
+월 Fargate 컴퓨팅 요금 = 2.43 USD + 0.53 USD + 0 USD = 약 2.96 USD
+
+
 
 </details>
 
 <details>
-<summary><h3>2-7.</h3> <h3> 이미지 서빙 </h3></summary><br>
- 
-*우리 서비스는 이미지가 많이 저장되는 구조
- 
-1. 이미지를 인스턴스 안에 넣으면, 현재 비용을 절약하려는 상황에서 disk(EBS) 용량 비용 문제 가능성
-   |  | 요금(월, GB당) |
-   | --- | --- |
-   | EBS gp3 | 약 $0.08 |
-   | S3 스탠다드 | 약 $0.023~0.025 |
-   https://aws.amazon.com/ko/ebs/pricing/
-   https://aws.amazon.com/ko/s3/pricing/
-   → 3배 이상 비쌈
-2. 무중단 배포 시행 → 인스턴스 교체 과정에서 blue-green을 가정한다면 컨테이너 단위 교체 과정에서 도커 컨테이너 안의 데이터 유실될 가능성?
-   → 이건 도커 볼륨으로 해결 가능한 논리라고 생각
-   → 기각
-3. 저장 용량 관리
-   - EBS는 크기를 미리 정하고 필요 시 늘리는 구조 → 지금의 트래픽에서 어느정도의 이미지가 필요할 지 모르는 상황에서 제약이 있음
-
-</details>
-
-<details>
-<summary><h3>2-8.</h3> <h3> DB 분리 </h3></summary><br>
+<summary><h3>2-7.</h3> <h3> Database </h3></summary><br>
  
 - 전신사진 등 민감정보 보호(법적 근거, 이미 확인함)
 - DB는 데이터가 날아가면 안됨 → 우리 서비스는 개인정보가 중요하고, 빠른 배포를 통해 애자일하게 유저 데이터를 수집해야 하는 상황에서 데이터 손실은 현재 상황에서 너무 리스크가 큼
@@ -546,6 +544,48 @@ https://aws.amazon.com/ko/rds/pricing/
 - v1 단계 → `db.t3.micro`는 RDS에서 MySQL/PostgreSQL 모두 공식 지원 및 `2 vCPU`, `1 GiB RAM` 구성. 현재 트래픽에 충분할 것으로 판단(Single-AZ)
   - 월 비용 $20 추정
   - https://aws.amazon.com/ko/rds/pricing/
+
+</details>
+
+<details><summary><h3>2-8. 인스턴스 스펙</h3></summary>
+
+#### EC2 spec — t3.medium
+
+항목 | 예상 메모리
+-- | --
+OS + Docker 데몬 | 300MB
+Spring Boot(JVM) | 1024MB
+PostgreSQL | 512MB
+Next.js | 256MB
+Nginx | 128MB
+FastAPI | 512MB
+총합 | 2732MB
+
+→ 안정적인 서빙을 위해 t3.medium 유지
+
+
+</details>
+
+
+<details>
+
+<summary><h3>2-8.</h3> <h3> 이미지 서빙 </h3></summary><br>
+ 
+*우리 서비스는 이미지가 많이 저장되는 구조
+ 
+1. 이미지를 인스턴스 안에 넣으면, 현재 비용을 절약하려는 상황에서 disk(EBS) 용량 비용 문제 가능성
+   |  | 요금(월, GB당) |
+   | --- | --- |
+   | EBS gp3 | 약 $0.08 |
+   | S3 스탠다드 | 약 $0.023~0.025 |
+   https://aws.amazon.com/ko/ebs/pricing/
+   https://aws.amazon.com/ko/s3/pricing/
+   → 3배 이상 비쌈
+2. 무중단 배포 시행 → 인스턴스 교체 과정에서 blue-green을 가정한다면 컨테이너 단위 교체 과정에서 도커 컨테이너 안의 데이터 유실될 가능성?
+   → 이건 도커 볼륨으로 해결 가능한 논리라고 생각
+   → 기각
+3. 저장 용량 관리
+   - EBS는 크기를 미리 정하고 필요 시 늘리는 구조 → 지금의 트래픽에서 어느정도의 이미지가 필요할 지 모르는 상황에서 제약이 있음
 
 </details>
 
