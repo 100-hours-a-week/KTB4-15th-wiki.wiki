@@ -587,6 +587,10 @@ https://aws.amazon.com/ko/rds/pricing/
 
 <details><summary><h3>2-8. 인스턴스 스펙</h3></summary>
 
+현재 초기 스타트업에서 유저 데이터를 많이 빠르게 모으려는 상황 → 금액을 아끼는 것도 중요하지만, 안정적인 서빙으로 꾸준히 배포되어야 함
+Spring Boot의 JVM이 어느정도 일지 정확히 모르는상황 → t3.small은 계산시 메모리가 조금 타이트하다는 상황 
+t3.small을 통해 비용을 아끼는걸 위해 EC2 장애 확률을 조금이라도 가지고 있는건 리스키하다고 생각 → 이부분은 안정적인 서빙을 위해 t3.medium 유지
+
 #### EC2 spec — t3.medium
 
 항목 | 예상 메모리
@@ -598,8 +602,6 @@ Next.js | 256MB
 Nginx | 128MB
 FastAPI | 512MB
 총합 | 2732MB
-
-→ 안정적인 서빙을 위해 t3.medium 유지
 
 
 </details>
@@ -915,8 +917,84 @@ DB를 RDS로 씀
 * 로그만 확보하는 정도
 
 </details>
-<details><summary><h1>6. Docker-compose.yml (미완)</h1></summary>
+<details><summary><h1>6. Docker-compose.yml</h1></summary>
 
-None
+```
+networks:
+  backend-api-network:
+    driver: bridge
+
+services:
+  spring:
+    image: ${ECR_REGISTRY}/lookddak-backend:${BACKEND_IMAGE_TAG}
+    container_name: lookddak-backend
+    restart: always
+    ports:
+      - "80:8080"
+    networks:
+      - backend-api-network
+    depends_on:
+      fastapi:
+        condition: service_healthy
+    environment:
+      AWS_REGION: ap-northeast-2
+      SPRING_PROFILES_ACTIVE: prod
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+      
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ap-northeast-2
+        awslogs-group: /lookddak/backend
+        awslogs-stream-prefix: be
+        awslogs-create-group: "true"
+    stop_grace_period: 30s
+    
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  fastapi:
+    image: ${ECR_REGISTRY}/lookddak-ai-backend:${AI_BACKEND_IMAGE_TAG}
+    container_name: lookddak-ai-backend
+    restart: always
+    expose:
+      - "8000"
+    networks:
+      - backend-api-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ap-northeast-2
+        awslogs-group: /lookddak/ai-backend
+        awslogs-stream-prefix: ai
+        awslogs-create-group: "true"
+    stop_grace_period: 15s
+
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          memory: 256M
+```
 
 </details>
