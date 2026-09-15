@@ -11,7 +11,7 @@
 | 비전 / 이미지 처리 | Image Processing | 
 | 이미지 생성 서비스 | Virtual Fitting | 
 | 비동기 결과 처리 | Webhook / Result | 
-
+ 
 ---
 
 # 2. 전체 멀티스텝 AI 파이프라인
@@ -71,7 +71,7 @@ flowchart TB
         end
 
         subgraph RESULT["Async Result Pipeline"]
-            W1[Runware Webhook 수신]
+            W1[Pruna AI API Webhook 수신]
             W2[작업 식별자 조회]
             W3[성공 / 실패 처리]
             W4[피팅 결과 + LLM 결과 결합]
@@ -366,7 +366,7 @@ flowchart LR
 | 상품 정보 조회 | `product_id`를 기준으로 AI Product RDB에서 검증 완료된 상품 이미지와 정보를 조회한다. |
 | 상의/하의 구분 | `main_category`를 이용해 상품을 TOP/BOTTOM으로 구분한다. |
 | 입력 구성 | 사용자 전신 이미지와 상품 이미지를 가상피팅 모델의 입력 형식으로 구성한다. |
-| 모델 실행 | Runware를 이용하여 가상피팅 이미지를 생성한다. |
+| 모델 실행 | Pruna AI API를 이용하여 가상피팅 이미지를 생성한다. |
 | LLM 결과 생성 | 가상피팅 완료 이미지를 LLM 입력에 포함하여 결과 이미지에 어울리는 `llm_title`, `llm_comment`를 생성한다. |
 | 결과 구성 | 생성 이미지와 LLM 결과를 하나의 서비스 결과로 구성한다. |
 
@@ -384,7 +384,7 @@ flowchart TB
     REQ --> V3
 
     subgraph V1["v1"]
-        V1A[Runware 동기 호출]
+        V1A[Pruna AI API 동기 호출]
         V1B[가상피팅 결과 이미지 생성]
         V1C[결과 이미지 기반<br/>LLM 결과 생성]
         V1D[HTTP Response]
@@ -393,10 +393,10 @@ flowchart TB
     end
 
     subgraph V2["v2"]
-        V2A[Runware 비동기 호출]
+        V2A[Pruna AI API 비동기 호출]
         V2B{비동기 실행 성공?}
         V2C[Webhook 결과 수신]
-        V2D[Runware 동기 fallback]
+        V2D[Pruna AI API 동기 fallback]
         V2E[결과 이미지 기반<br/>LLM 결과 생성]
         V2F[최종 결과 구성]
 
@@ -407,7 +407,7 @@ flowchart TB
     end
 
     subgraph V3["v3"]
-        V3A[Runware 비동기 호출]
+        V3A[Pruna AI API 비동기 호출]
         V3B{비동기 실행 성공?}
         V3C[Webhook 결과 수신]
         V3D[로컬 IDM-VTON fallback]
@@ -423,18 +423,18 @@ flowchart TB
 
 > **v1**
 
-- Runware를 동기 방식으로 호출한다.
+- Pruna AI API를 동기 방식으로 호출한다.
 - 구조가 단순하지만 이미지 생성이 완료될 때까지 Backend와 AI Server 사이의 HTTP 요청을 유지해야 한다.
 
 > **v2**
 
-- Runware 비동기 방식을 기본으로 사용 + 비동기 처리에 실패하면 Runware 동기 방식으로 fallback한다.
-- 이미지 생성 작업을 요청한 후 최초 HTTP 요청을 종료하고, Runware가 작업을 완료하면 Webhook을 통해 결과를 전달받는다.
+- Pruna AI API 비동기 방식을 기본으로 사용 + 비동기 처리에 실패하면 Pruna AI API 동기 방식으로 fallback한다.
+- 이미지 생성 작업을 요청한 후 최초 HTTP 요청을 종료하고, Pruna AI API가 작업을 완료하면 Webhook을 통해 결과를 전달받는다.
 
 > **v3**
 
-- Runware 비동기 방식을 기본 경로로 사용 + 비동기 처리에 실패하면 로컬에 배포된 IDM-VTON을 fallback한다.
-- 외부 Runware 서비스 자체에 장애가 발생한 상황에서도 가상피팅 기능을 제공할 수 있는 구조를 구성한다.
+- Pruna AI API 비동기 방식을 기본 경로로 사용 + 비동기 처리에 실패하면 로컬에 배포된 IDM-VTON을 fallback한다.
+- 외부 Pruna AI API 서비스 자체에 장애가 발생한 상황에서도 가상피팅 기능을 제공할 수 있는 구조를 구성한다.
 
 ---
 
@@ -446,19 +446,19 @@ v2와 v3의 가상피팅에서는 최초 요청과 결과 생성 시점이 서�
 sequenceDiagram
     participant BE as Backend
     participant AI as AI Server
-    participant RUN as Runware
+    participant PRU as Pruna AI API
     participant LLM as LLM
 
     BE->>AI: 비동기 가상피팅 요청
 
     AI->>AI: 상품 정보 조회 / 입력 구성
-    AI->>RUN: 가상피팅 요청
-    RUN-->>AI: taskUUID
+    AI->>PRU: 가상피팅 요청
+    PRU-->>AI: taskUUID
 
     AI->>AI: fitting_id ↔ taskUUID 매핑
     AI-->>BE: PROCESSING 상태 반환
 
-    RUN-->>AI: 가상피팅 완료 Webhook
+    PRU-->>AI: 가상피팅 완료 Webhook
     AI->>AI: taskUUID로 fitting_id 조회
 
     AI->>LLM: 완료된 가상피팅 이미지 전달
@@ -471,7 +471,7 @@ sequenceDiagram
 
 비동기 가상피팅에서는 먼저 가상피팅 이미지 생성을 완료한 뒤, 완료된 결과 이미지를 기반으로 `llm_title`, `llm_comment`를 생성한다.
 
-Runware의 완료 Webhook / Result Module이 taskUUID를 기준으로 해당 가상피팅 요청을 확인하고, 해당 이미지를 LLM에 전달하여 코디명과 코멘트를 생성한 뒤 최종 결과를 구성한다.
+Pruna AI API의 완료 Webhook / Result Module이 taskUUID를 기준으로 해당 가상피팅 요청을 확인하고, 해당 이미지를 LLM에 전달하여 코디명과 코멘트를 생성한 뒤 최종 결과를 구성한다.
 
 또한 Webhook이 중복 전달되거나 Backend Webhook에 일시적인 오류가 발생할 수 있으므로 다음 처리도 포함한다.
 
@@ -491,9 +491,9 @@ Runware의 완료 Webhook / Result Module이 taskUUID를 기준으로 해당 가
 | LLM | LLM API | Chat, Recommendation, Virtual Fitting | 자연어 이해와 생성이 필요한 기능을 공통으로 처리 | 대화 생성, 취향 분석, 개인화 설명 및 가상피팅 결과 이미지 기반 코디 설명 생성 |
 | Vector DB | Vector DB | Recommendation Module | 상품 설명의 의미적 유사도를 기반으로 검색 가능 | 단순 키워드 검색보다 유사 스타일 검색 강화 |
 | 관계형 DB | AI Product RDB | Recommendation, Image Processing, Virtual Fitting | 색상, 카테고리, 가격, 이미지 URL 등 구조화된 상품 데이터를 관리하기 적합 | 모듈 간 상품 데이터 재사용 |
-| 이미지 생성 | Runware | Virtual Fitting | 외부 가상피팅 모델 실행을 서비스 형태로 사용 가능 | 가상피팅 기능 제공 |
-| 가상피팅 fallback | IDM-VTON | Virtual Fitting v3 | Runware 장애 시 사용할 수 있는 로컬 대체 실행 경로 | 외부 서비스 장애 상황에서 가용성 향상 |
-| 비동기 처리 | Runware Webhook | Webhook / Result | 장시간 이미지 생성 결과를 별도 요청으로 수신 가능 | HTTP 연결 장시간 유지 문제 감소 |
+| 이미지 생성 | Pruna AI API | Virtual Fitting | 외부 가상피팅 모델 실행을 서비스 형태로 사용 가능 | 가상피팅 기능 제공 |
+| 가상피팅 fallback | IDM-VTON | Virtual Fitting v3 | Pruna AI API 장애 시 사용할 수 있는 로컬 대체 실행 경로 | 외부 서비스 장애 상황에서 가용성 향상 |
+| 비동기 처리 | Pruna AI API Webhook | Webhook / Result | 장시간 이미지 생성 결과를 별도 요청으로 수신 가능 | HTTP 연결 장시간 유지 문제 감소 |
 | 응답 전송 | SSE | Chat Module | 생성되는 LLM 응답을 순차적으로 전달 가능 | 사용자가 전체 생성 완료 전에 응답을 확인 가능 |
 
 ### 별도의 통합 Framework 사용 여부
@@ -741,12 +741,12 @@ async def create_async_fitting(request):
         products
     )
 
-    # Runware 비동기 작업 생성
+    # Pruna AI API 비동기 작업 생성
     task = await runware.create_async_task(
         fitting_input
     )
 
-    # Backend fitting_id와 Runware taskUUID 연결
+    # Backend fitting_id와 Pruna AI API taskUUID 연결
     await task_repository.save(
         fitting_id=request.fitting_id,
         task_uuid=task.task_uuid,
@@ -854,18 +854,18 @@ Chat, 찜 기반 추천 이유 생성, 가상피팅 코멘트 생성 과정에�
 v1의 동기 방식에서는 이미지 생성이 완료될 때까지 Backend와 AI Server의 HTTP 연결을 유지해야 하므로 timeout과 서버 리소스 점유 문제가 발생할 수 있다.
 
 > 대응 방안
-- v2부터 Runware 비동기 방식과 Webhook 구조를 사용하여 요청 접수와 결과 전달을 분리한다.
+- v2부터 Pruna AI API 비동기 방식과 Webhook 구조를 사용하여 요청 접수와 결과 전달을 분리한다.
 - 가상피팅 이미지 생성과 LLM 코멘트 생성 사이의 선후관계를 명확히 하여, 가상피팅 완료 이미지를 기반으로 llm_title, llm_comment를 생성한다.
 
 ## 6.2 운영 및 안정성 고려사항
 
 ### 외부 서비스 실패 대응
 
-Runware와 같은 외부 서비스의 오류가 발생하면 가상피팅 결과를 생성하지 못할 수 있다.
+Pruna AI API와 같은 외부 서비스의 오류가 발생하면 가상피팅 결과를 생성하지 못할 수 있다.
 
 > 이를 대비하여
-- v2에서는 Runware 비동기 실패 시 Runware 동기 방식으로 fallback한다.
-- v3에서는 Runware 비동기 실패 시 로컬 IDM-VTON으로 fallback한다.
+- v2에서는 Pruna AI API 비동기 실패 시 Pruna AI API 동기 방식으로 fallback한다.
+- v3에서는 Pruna AI API 비동기 실패 시 로컬 IDM-VTON으로 fallback한다.
 즉, 이 항목은 처리 속도의 병목보다는 외부 서비스 장애에 대한 안정성 고려사항에 해당한다.
 
 ### 비동기 작업 상태 관리
@@ -873,7 +873,7 @@ Runware와 같은 외부 서비스의 오류가 발생하면 가상피팅 결과
 v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다르므로 작업 상태를 별도로 관리해야 한다.
 
 > 이를 위해 
-- Backend의 fitting_id와 Runware의 taskUUID를 연결하여 저장한다.
+- Backend의 fitting_id와 Pruna AI API의 taskUUID를 연결하여 저장한다.
 - Webhook 수신 시 해당 작업을 조회하여 올바른 가상피팅 요청과 연결한다.
 - 동일한 Webhook이 여러 번 전달될 가능성을 고려하여 중복 처리를 방지한다.
 - Backend Webhook 전달 실패 시 재시도 정책을 적용한다.
@@ -890,7 +890,7 @@ v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다�
 
 각 모델을 독립된 단계로 호출하므로 특정 기술을 변경하더라도 전체 파이프라인을 다시 구현할 필요가 없다.
 
-예를 들어 Runware를 다른 가상피팅 모델로 변경하거나 Vector DB 검색 방식을 변경해도 해당 단계를 중심으로 수정할 수 있다.
+예를 들어 Pruna AI API를 다른 가상피팅 모델로 변경하거나 Vector DB 검색 방식을 변경해도 해당 단계를 중심으로 수정할 수 있다.
 
 ## 7.3 오류 위치 식별 용이
 
@@ -900,7 +900,7 @@ v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다�
 |---|---|
 | 검색 기반 추천 | 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 구성 |
 | 찜 기반 추천 | 최빈 색상/카테고리 계산 → 대상 찜 상품 선별 → 상품 설명 비교 → 공통 특징 추출 → 검색 Query 구성 → Query Embedding 생성 → 설명 기반 Vector 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 구성 |
-| 가상피팅 | 상품 정보 조회 → Runware 요청 → Webhook 결과 처리 → Backend Webhook |
+| 가상피팅 | 상품 정보 조회 → Pruna AI API 요청 → Webhook 결과 처리 → Backend Webhook |
 
 따라서 오류가 발생한 지점을 빠르게 파악할 수 있으며, 특정 단계만 수정하거나 재처리할 수 있어 장애 원인 분석과 유지보수가 용이해진다.
 
@@ -908,7 +908,7 @@ v2~v3에서는 최초 가상피팅 요청과 최종 결과 수신 시점이 다�
 
 가상피팅 결과 이미지가 생성되어야 해당 이미지를 기반으로 `llm_title`, `llm_comment`를 생성할 수 있으므로, 가상피팅 이미지 생성과 LLM 결과 생성은 순차적으로 처리한다.
 
-다만 v2~v3에서는 Runware의 이미지 생성 자체를 비동기 방식으로 처리하여 Backend와 AI Server가 장시간 HTTP 연결을 유지하지 않도록 한다.
+다만 v2~v3에서는 Pruna AI API의 이미지 생성 자체를 비동기 방식으로 처리하여 Backend와 AI Server가 장시간 HTTP 연결을 유지하지 않도록 한다.
 
 이를 통해 단계 간 선후관계는 유지하면서도 장시간 실행되는 이미지 생성 작업을 비동기 처리하여 서비스 자원 점유와 timeout 위험을 줄일 수 있다.
 
@@ -942,8 +942,8 @@ AI 기능의 특성에 따라 서로 다른 멀티스텝 파이프라인을 구�
 - **검색 기반 추천**: 사용자 조건 분석 → 검색 Query 구성 → Query Embedding 생성 → Vector DB Metadata Filter 적용 → Vector DB 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → 추천 결과 반환
 - **찜 기반 추천**: 최빈 색상/카테고리 계산 → 해당 기준의 찜 상품 선별 → 상품 설명 비교 → 공통 특징 추출 → 검색 Query 구성 → Query Embedding 생성 → 설명 기반 Vector 유사도 검색 → 최종 상품 선정 → AI Product RDB 상품 상세정보 조회 → LLM comment 생성 → 추천 결과 반환
 - **Image Processing**: 이미지 입력 → 검증 → 전처리 → 검증된 이미지 제공
-- **Virtual Fitting**: 상품 정보 조회 → 입력 구성 → Runware 실행 → 가상피팅 이미지 생성 → 결과 이미지 기반 LLM 코디 정보 생성 → 결과 구성
-- **v2~v3 비동기 가상피팅**: Runware 비동기 요청 → 작업 상태 관리 → Webhook → 결과 결합 → Backend Webhook
-- **v3 fallback**: Runware 비동기 실패 → 로컬 IDM-VTON 실행
+- **Virtual Fitting**: 상품 정보 조회 → 입력 구성 → Pruna AI API 실행 → 가상피팅 이미지 생성 → 결과 이미지 기반 LLM 코디 정보 생성 → 결과 구성
+- **v2~v3 비동기 가상피팅**: Pruna AI API 비동기 요청 → 작업 상태 관리 → Webhook → 결과 결합 → Backend Webhook
+- **v3 fallback**: Pruna AI API 비동기 실패 → 로컬 IDM-VTON 실행
 
 이처럼 각 기능을 목적에 맞는 여러 처리 단계로 분리함으로써 모델 및 외부 서비스 변경에 유연하게 대응하고, 오류 처리와 유지보수를 용이하게 하며, 장시간 실행되는 가상피팅 작업을 안정적으로 처리할 수 있다.
