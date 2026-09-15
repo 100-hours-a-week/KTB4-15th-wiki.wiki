@@ -450,6 +450,7 @@ Vercel과 Github Pages는 비용 측면에서 필요성이 낮고, CloudFront + 
 총 스토리지 요금 = 기본 제공 20GB 이내로 사용한다고 가정 → 0 USD
 월 Fargate 컴퓨팅 요금 = 2.43 USD + 0.53 USD + 0 USD = 약 2.96 USD
 
+**결론: 유휴 시간에는 비용이 나가지 않고 동작하는 시간에만 과금하는 구조인 ECS Fargate를 사용하여 크롤링 잡을 실행한다.**
 
 
 </details>
