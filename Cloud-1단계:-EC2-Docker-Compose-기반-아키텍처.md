@@ -417,7 +417,7 @@ Vercel과 Github Pages는 비용 측면에서 필요성이 낮고, CloudFront + 
 - FastAPI는 사용자와 직접적으로 통신하지 않는다. 따라서 내부 통신만 이용할 것이다. 인스턴스를 분리한다면 Private Subnet에 두어야 의미가 있을텐데 이렇게 한다면 NAT Gateway를 추가하여야 한다. 이는 비용의 증가이므로 SpringBoot와 같은 인스턴스에 두어 Docker Network로 통신하도록 한다.
 - Spring Boot, FastAPI를 각각 별도의 EC2에 배치할 경우 서버 비용과 관리 대상이 증가한다.
 
-**→결론 : SpringBoot와 FastAPI는 같은 인스턴스 내에 둔다.**
+**결론 : SpringBoot와 FastAPI는 같은 인스턴스 내에 둔다. → 프론트엔드와 분리할 필요성은 없으므로 프론트엔드와 같은 인스턴스 내에 배치한다.**
 
 #### 2. Crawling Batch Job(크롤링 잡)
 
@@ -444,14 +444,18 @@ Vercel과 Github Pages는 비용 측면에서 필요성이 낮고, CloudFront + 
 - 기간: 30일
 
 총 vCPU 요금 = (태스크 수) x (vCPU 수) x (CPU-초당 요금) x (일별 CPU 지속 시간(초)) x (일 수)
+
 총 vCPU 요금 = 1 x 2 x 0.000011244 x 3,600 x 30 = 2.43 USD
+
 총 메모리 요금 = (태스크 수) x (GB 단위 메모리) x (GB당 가격) x (일별 메모리 지속 시간(초)) x (일 수)
+
 총 메모리 요금 = 1 x 4 x 0.000001235 x 3,600 x 30 = 0.53 USD
+
 총 스토리지 요금 = 기본 제공 20GB 이내로 사용한다고 가정 → 0 USD
+
 월 Fargate 컴퓨팅 요금 = 2.43 USD + 0.53 USD + 0 USD = 약 2.96 USD
 
 **결론: 유휴 시간에는 비용이 나가지 않고 동작하는 시간에만 과금하는 구조인 ECS Fargate를 사용하여 크롤링 잡을 실행한다.**
-
 
 </details>
 
