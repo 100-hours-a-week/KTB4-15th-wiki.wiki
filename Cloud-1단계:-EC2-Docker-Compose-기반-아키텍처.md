@@ -422,9 +422,14 @@ Vercel과 Github Pages는 비용 측면에서 필요성이 낮고, CloudFront + 
 
 1. github action 에서 크롤링 후 s3에 json으로 저장해놓고 ec2에서 끌어다와서 postgreSQL에 저장하는 방법
 2. ECS Fargate를 사용하는 방법
-3. 로컬에서 크롤링 후 S3에 업로드, 이후 Lamda에서 일정 주기로 S3 업로드 결과물을 확인하고 postgreSQL에 저장하는 방법
+3. 로컬에서 크롤링 후 S3에 업로드, 이후 서버에서 일정 주기로 S3 업로드 결과물을 확인하고 postgreSQL에 저장하는 방법
 4. t3.large로 인스턴스 규모 올리는 방법
 5. t3.small 크롤링 전용 인스턴스 추가하는 방법
+6. 일정 주기(AWS 스케줄러)로 Lamda에서 크롤링 후 postgreSQL에 저장하는 방법
+
+**Lamda 도입 고려**
+1. 크롤링 작업이 1시간 이기 때문에 Lambda의 15분 제한에 걸립니다. 따라서 작업 단위를 나누어 처리해주어야 합니다.
+2. Lambda 요금 = 메모리(GB) × 실행시간(초) × $0.0000166667/GB-초 = 4 × 3,600 × 0.0000166667 × 30일 ≈ $7.2/월
 
 **ECS Fargate 도입 고려**
 
@@ -460,7 +465,7 @@ Vercel과 Github Pages는 비용 측면에서 필요성이 낮고, CloudFront + 
 
 월 Fargate 컴퓨팅 요금 = 2.43 USD + 0.53 USD + 0 USD = 약 2.96 USD
 
-**결론: 유휴 시간에는 비용이 나가지 않고 동작하는 시간에만 과금하는 구조인 ECS Fargate를 사용하여 크롤링 잡을 실행한다.**
+**결론: Lamda보다 비용이 저렴한 ECS Fargate를 사용하여 크롤링 잡을 실행한다.**
 
 </details>
 
