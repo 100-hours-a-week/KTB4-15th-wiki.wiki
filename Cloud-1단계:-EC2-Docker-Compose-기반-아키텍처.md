@@ -628,27 +628,9 @@ FastAPI | 512MB
 
 </details>
 
-<details>
-<summary><h3>2-9.</h3> <h3> Route53 도입 </h3></summary><br>
- 
-- Cloudflare → Route53 + CloudFront + AWS WAF + AWS Shield의 조합
-  - CDN 포함
-  - TLS/SSL 제공
-다만, 굳이 CDN+Route53을 사용한다고 했을 때, shield나 proxy 기능 사용 가능한데, 추가로 CDN+S3(FE 배포 및 이미지저장)을 포기하면서까지 Cloudflare 도입의 이유는 없다고 보임 → 두개 다 쓰면 이중 프록시
- 
-**HTTPS 처리**
- 
-1. 클라이언트 ↔ CDN
-   - ACM 인증서 발급 및 자동 갱신으로 TLS 처리 가능
-   - CDN으로 인해 클라이언트와 물리적으로 가까운 거리에서 TLS handshake 처리
-2. CDN ↔ EC2
-   - HTTP Only — EC2가 public에 위치하므로, 민감정보가 그대로 이동하는 보안상 약점이 될 수 있음
-   - HTTPS Only — EC2에 인증서 필요 → Nginx를 사용하지 않는다면, BE/AI가 각각 TLS 인증서 설정이 필요
-
-</details>
 
 <details>
-<summary><h3>2-10.</h3> <h3> 보안 그룹 </h3></summary><br>
+<summary><h3>2-9.</h3> <h3> 보안 그룹 </h3></summary><br>
  
 #### app-sg (EC2 — BE+AI, Public Subnet)
  
