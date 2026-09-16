@@ -354,6 +354,25 @@ jobs:
   - 저장소별로 독립적인 보관 개수 설정 및 IAM 권한 부여가 가능하다.
   - 이미지 분리를 통해 이미지 추적이 쉬워진다.
 
+<h3>ECR repository</h3>
+
+레포 | 이미지 크기 | 보관 개수 | 용량
+-- | -- | -- | --
+lookddak-be | ~300 MB | 35 | 10.5 GB
+lookddak-ai | ~400 MB | 35 | 14.0 GB
+lookddak-fe | ~180 MB | 35 | 6.3 GB
+lookddak-crawler | ~1.0 GB | 10 | 10.0 GB
+  |   | 합계 | 40.8 GB
+
+
+<p>40.8 GB × $0.10 = 월 약 $4.1</p>
+<p>Selenium 크롤러 이미지는 Chrome/Chromium과 관련 OS 라이브러리를 포함하므로 일반 BE/FE/AI 이미지보다 커질 가능성이 높다.</p>
+<ul>
+<li>비용 산정에서는 1.0GB를 기준으로 계산하되, 실제 크기는 베이스 이미지에 따라 달라질 수 있어 최초 push 후 ECR 저장 용량으로 보정</li>
+<li>크롤러는 Fargate scheduled task로 실행되며 상시 서비스보다 롤백 요구가 낮으므로 최근 10개 이미지만 보관</li>
+</ul>
+
+
 - Tag 정책: **Git commit SHA(7자리 짧은 SHA)** 사용, latest 배제
 
   - 애자일한 배포로 이미지가 자주 쌓이는 상황에서 롤백을 용이하게 하기 위함이다.
