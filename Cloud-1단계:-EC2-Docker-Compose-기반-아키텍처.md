@@ -566,7 +566,7 @@ https://aws.amazon.com/ko/rds/pricing/
 - pgVector 확장을 활용한 벡터 검색
 
 **2. 서빙 방법**
-1. RDB
+1. RDS
 - 크롤링 데이터는 사용자의 개인정보가 아니라 민감도가 낮아, RDS가 제공하는 고가용성/보안 강화 기능(암호화, 자동 장애조치 등)의 이점을 굳이 지불할 필요성이 낮다.
 2. 별도 인스턴스
 - 프라이빗 서브넷에 두고 외부 패키지 설치가 필요하면 NAT Gateway 비용이 추가로 발생한다.
@@ -608,7 +608,7 @@ FastAPI | 512MB
 
 <details>
 
-<summary><h3>2-8.</h3> <h3> 이미지 서빙 </h3></summary><br>
+<summary><h3>2-9.</h3> <h3> 이미지 서빙 </h3></summary><br>
  
 *우리 서비스는 이미지가 많이 저장되는 구조
  
@@ -630,18 +630,17 @@ FastAPI | 512MB
 
 
 <details>
-<summary><h3>2-9.</h3> <h3> 보안 그룹 </h3></summary><br>
+<summary><h3>2-10.</h3> <h3> 보안 그룹 </h3></summary><br>
  
-#### app-sg (EC2 — BE+AI, Public Subnet)
+#### app-sg (EC2 — Nginx+Next.js+Spring+FastAPI+PostgreSQL, Public Subnet)
  
 **인바운드**
  
 | 프로토콜 | 포트 | Source | 설명 |
 | --- | --- | --- | --- |
-| TCP | 80 | CloudFront  | |
+| TCP | 80 | 0.0.0.0/0  | |
+| TCP | 443 | 0.0.0.0/0  | |
  
-- 22번 포트 규칙 자체를 만들지 않음 — SSM 사용
-- Docker compose 설정으로 BE 컨테이너 포트만 열기 — `ports:` 로 호스트의 80번 포트에 매핑
 **아웃바운드**
  
 | 프로토콜 | 포트 | Destination | 설명 |
