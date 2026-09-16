@@ -133,7 +133,7 @@ GitHub, GitLab 등에서 제공하는 CI/CD 러너이다.
 
 <details><summary><h3>1-2. 브랜치 구조</h3></summary>
 
-## 1. 브랜치 전략
+<h2><strong>1. 브랜치 전략</strong></h2>
 
 이름 | From | To | 주요 역할 및 설명 | 권한 및 운영 규칙
 -- | -- | -- | -- | --
@@ -142,14 +142,34 @@ develop | main | main | 다음 배포를 위해 기능 개발을 통합하고 �
 feature/* | develop | develop | 단위 기능 개발 또는 작업 수행 | 작업 완료 후 PR 생성 및 develop으로 Merge 시 브랜치 삭제 권장
 hotfix/* | main | main, develop | 운영 환경(main)에서 발생한 긴급 버그 수정 | 수정 및 검증 완료 후 main과 develop 양쪽에 모두 Merge 및 브랜치 삭제
 
-develop을 둔다. develop 브랜치가 존재하지 않는다면 main에 자주 합쳐져 Frontend는 S3, Backend는 Image 저장소 리소스 낭비가 발생할 수 있다.
+**develop 브랜치를 두는 이유: 배포 횟수를 줄이기 위해서다.**
 
-## 2. 브랜치 별 CI 동작 시점
+**현재 무중단 배포를 포기하고 짧은 다운타임을 감수**하기로 했다. 대신 **트래픽이 적은 시간대에 배포하는 전략**을 채택했다.
 
-1. feature/* -> develop (기능 개발)
-2. develop -> main (운영 서버 배포)
-3. hotfix -> main (긴급 수정)
-4. hotfix -> develop (긴급 수정)
+즉 우리 구조에서 **배포 1회 = 다운타임 1회**다. feature가 main으로 직행하면 하루에 여러 번 다운타임이 발생하고, 그중 상당수가 트래픽 시간대에 걸린다. 따라서 develop은 **여러 feature를 모아 한 번에 배포하는 버퍼** 역할로 둔다.
+
+### Git repository 구성
+
+
+저장소 | 공개 여부 | 산출물 | 배포 대상
+-- | -- | -- | --
+lookddak-fe | Public | Docker 이미지 | EC2 (compose)
+lookddak-be | Public | Docker 이미지 | EC2 (compose)
+lookddak-ai | Public | Docker 이미지 | EC2 (compose)
+lookddak-crawler | Public | Docker 이미지 | ECS Fargate
+
+
+<!-- notionvc: 9b882282-56cb-4c46-adff-678e9bbdbd3a -->
+
+<p>크롤러는 별도로 develop 브랜치를 두지 않는다. Fargate 태스크는 스케줄에 맞춰 뜨고 끝나면 사라지므로, 이미지를 바꿔도 <strong>사용자가 겪는 다운타임이 없다.</strong></p>
+<p>따라서 feature → main의 브랜치 구조를 가진다.</p>
+<h2><strong>2. 브랜치 별 CI 동작 시점</strong></h2>
+<ol>
+<li>feature/* → develop (기능 개발)</li>
+<li>develop → main (운영 서버 배포)</li>
+<li>hotfix → main (긴급 수정)</li>
+<li>hotfix → develop (긴급 수정)</li>
+</ol>
 
 </details>
 
