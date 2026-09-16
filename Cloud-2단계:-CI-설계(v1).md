@@ -175,22 +175,22 @@ lookddak-crawler | Public | Docker 이미지 | ECS Fargate
 
 <details><summary><h3>1-3. CI 워크플로우</h3></summary>
 
-정적 코드 분석기를 사용하면 유지보수성이 향상된다. 하지만 CI 빌드 시간이 증가하며 정적 분석 서버를 별도로 구축하는 등 추가 인프라 리소스가 필요하다.
-현재 요구사항은 저비용으로 빠른 배포가 목적이므로 정적 코드 분석기는 사용하지 않는다.
+## 1. FE Workflow
 
-## 1. FE
+FE는 Next.js SSR을 사용하며, 최종 배포는 ECR에 push된 Docker 이미지를 ECS/EC2 환경에서 실행하는 방식이다.
+
+기존처럼 GitHub Actions Runner의 Node 환경에서만 빌드하면, CI에서 사용하는 Node 버전과 Dockerfile 내부 Node 버전이 달라질 수 있다. 이 경우 “CI는 통과했지만 배포된 컨테이너에서는 실행되지 않는 문제”가 발생할 수 있다.
+
+따라서 FE도 BE/AI와 동일하게 Docker 기반 빌드로 검증한다.
 
 ### Steps
 
-1. 소스코드 다운로드 (Checkout)
-2. pnpm 패키지 매니저 설치
-3. Node.js 런타임 구성 및 캐싱
-4. 의존성 모듈 설치
-5. TypeScript 타입 검사
-6. 코드 스타일 검사
-7. 프로덕션 빌드 검증
+1. 소스코드 다운로드
+2. Docker Buildx 구성
+3. Docker 컨테이너 기반 빌드
+4. builder stage에서 타입 검사, 린트, Next.js 빌드 수행
 
-<details><summary>FE Workflow </summary>
+<details><summary>FE Workflow</summary>
 
 ```yaml
 name: Lookddack Frontend CI
@@ -199,145 +199,377 @@ on:
   pull_request:
     branches: [ "develop", "main" ]
 
+concurrency:
+  group: fe-ci-${{ github.head_ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
-    name: Frontend CI Pipeline
+    name: Frontend CI Pipeline (Docker)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and Test in Docker
+        uses: docker/build-push-action@v5
         with:
-          fetch-depth: 1
-        # 최신 커밋 1개만 받아와 다운로드 속도와 디스크 공간을 최적화
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
-        # 프로젝트에서 사용하는 pnpm 버전 지정
-
-      - name: Set up Node.js 24
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-        # pnpm 의존성을 GitHub 원격 스토리지에 자동 캐싱
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        # 의존성 설치(캐시 활용)
-
-      - name: Type check
-        run: pnpm exec tsc --noEmit
-        # TypeScript 타입 검사
-
-      - name: Run Lint
-        run: pnpm lint
-        # ESLint / Code Style 검사(package.json에 lint 스크립트가 정의되어 있어야 함)
-
-      - name: Run Build
-        run: pnpm build
-        # Vite 빌드
+          context: .
+          target: builder
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 ```
 
 </details>
 
-## 2. BE
+### FE Dockerfile 기준
 
-1. Docker 기반 빌드
-- 환경 완전 격리 및 동일성 보장
+Dockerfile의 `builder` stage에는 다음 흐름이 포함되어야 한다.
 
-2. JDK로 빌드
-- 빠른 빌드 속도
+```dockerfile
+FROM node:24 AS builder
 
-#### 결론 : 1. Docker 기반 빌드 선택
-CI에서는 Runner의 JDK 환경으로 빌드, 테스트하고, CD에서는 별도의 Dockerfile로 이미지를 새로 빌드하면서 빌드 환경 설정 변경이라는 이유로 시스템이 영향을 받고 에러가 발생할 위험이 생긴다. 이렇게 된다면 JDK 환경이 바뀌었을 때 CI Runner의 환경도 변경하여야 한다. 속도 및 리소스 면에서도 분 단위의 차이 이기 때문에 Docker 기반 빌드를 선택한다.
+WORKDIR /app
 
-### Step
+COPY package.json pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
 
-1. 소스코드 다운로드 (Checkout)
+COPY . .
+
+RUN pnpm lint
+RUN pnpm exec tsc --noEmit
+RUN pnpm build
+```
+
+`lint`, `tsc --noEmit`, `next build` 중 하나라도 실패하면 Docker build 자체가 실패하고, CI도 실패한다.
+
+#### `output: 'standalone'` 설정
+
+Next.js를 Docker로 배포할 때 앱과 `node_modules` 전체를 이미지에 넣으면 이미지가 매우 커질 수 있다. 특히 Next.js, React, 빌드 도구, TypeScript, ESLint, 각종 dev dependency까지 최종 이미지에 섞이면 이미지 크기가 불필요하게 커진다.
+
+Next.js의 `output: 'standalone'`은 빌드 시 실제 실행에 필요한 파일만 추적하여 `.next/standalone` 폴더를 생성한다.
+
+공식 문서:
+
+- https://nextjs.org/docs/app/api-reference/config/next-config-js/output
+- https://docs.docker.com/guides/nextjs/
+
+`next.config.js` 또는 `next.config.ts`에 다음 설정을 추가한다.
+
+```js
+const nextConfig = {
+  output: 'standalone',
+};
+
+module.exports = nextConfig;
+```
+
+단, `output: 'standalone'`은 서버 실행에 필요한 파일은 모아주지만, 다음 두 디렉터리는 기본으로 함께 복사하지 않는다.
+
+```text
+public/
+.next/static
+```
+
+따라서 runtime stage에서 아래 내용을 추가한다.
+
+```dockerfile
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/public ./public
+```
+
+standalone output은 보통 `next start`가 아니라 다음 방식으로 실행한다.
+
+```dockerfile
+CMD ["node", "server.js"]
+```
+
+---
+
+## 2. BE Workflow
+
+BE는 Spring Boot 기반 서버이며, CI에서도 Docker 기반 빌드로 검증한다.
+
+Runner의 JDK 환경으로 빌드하고 CD에서 Dockerfile로 이미지를 다시 빌드하면, CI와 CD의 빌드 환경이 달라질 수 있다. 이 경우 JDK 버전, Gradle 설정, OS 패키지 차이로 인해 CI는 통과했지만 배포 이미지 빌드에서 실패할 수 있다.
+
+따라서 BE는 Dockerfile의 멀티 스테이지 빌드 구조를 사용하고, CI에서는 `builder` stage까지 빌드하여 테스트와 컴파일을 검증한다.
+
+### Steps
+
+1. 소스코드 다운로드
 2. Docker Buildx 구성
 3. Docker 컨테이너 기반 빌드
-- Dockerfile을 멀티 스테이지 빌드 구조로 작성하여 빌드/테스트 단계를 빌드 단계에서 포함하도록 한 뒤 CI에서 수행되도록 함(target: builder 옵션)
+4. builder stage에서 Gradle 테스트 및 빌드 수행
 
-<details><summary>BE Workflows </summary>
+<details><summary>BE Workflow</summary>
 
 ```yaml
-name: Lookddack BE CI (Docker-based)
+name: Lookddack BE CI
 
 on:
   pull_request:
     branches: [ "develop", "main" ]
+
+concurrency:
+  group: be-ci-${{ github.head_ref }}
+  cancel-in-progress: true
 
 jobs:
   test-and-build:
     name: Backend CI Pipeline (Docker)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     steps:
-      # 1. 소스코드 다운로드
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 2. Docker Buildx 설정 (레이어 캐싱 지원)
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # 3. Docker 레이어 캐싱 기반 빌드 및 테스트 실행
       - name: Build and Test in Docker
         uses: docker/build-push-action@v5
         with:
           context: .
-          target: builder  # Dockerfile의 멀티 스테이지 중 빌드/테스트 단계만 실행
-          push: false      # CI 단계이므로 레지스트리 푸시는 하지 않음
+          target: builder
+          push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 ```
+
 </details>
 
+---
 
-## 3. AI-BE
+## 3. AI Workflow
+
+AI 서버도 FE/BE와 동일하게 Docker 기반 빌드로 검증한다.
+
+Python 의존성, 시스템 패키지, 런타임 환경이 Runner와 Docker 이미지에서 달라질 수 있으므로, CI에서 최종 배포 이미지와 동일한 Dockerfile 흐름을 검증한다.
 
 ### Steps
-1. 소스코드 다운로드 (Checkout)
+
+1. 소스코드 다운로드
 2. Docker Buildx 구성
 3. Docker 컨테이너 기반 빌드
+4. builder stage에서 의존성 설치, 코드 검사, 테스트 수행
 
-<details><summary>AI Workflows</summary>
+<details><summary>AI Workflow</summary>
 
 ```yaml
-name: Lookddack AI-BE CI (Docker-based)
+name: Lookddack AI CI
 
 on:
   pull_request:
     branches: [ "develop", "main" ]
 
+concurrency:
+  group: ai-ci-${{ github.head_ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
     name: AI Backend CI Pipeline
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     steps:
-      # 1. 소스코드 다운로드
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 2. Docker Buildx 설정 (레이어 캐싱 활용)
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # 3. Docker 컨테이너 내에서 파이썬 의존성 설치, 코드 스타일 검사 및 테스트 실행
       - name: Build and Test in Docker
         uses: docker/build-push-action@v5
         with:
           context: .
-          target: builder  # Dockerfile 내 테스트/검증 스테이지까지 실행
-          push: false      # CI 단계이므로 레지스트리 푸시는 수행하지 않음
+          target: builder
+          push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 ```
+
 </details>
+
+#### `concurrency`를 사용하는 이유
+
+PR에 커밋을 연달아 push하면 이전 실행 결과는 의미가 없어지는 경우가 많다.  
+`cancel-in-progress: true`를 설정하면 같은 브랜치에서 새 CI가 시작될 때 이전 실행을 자동 취소한다.
+
+이를 통해 GitHub Actions 실행 시간을 줄이고, 불필요한 중복 빌드를 방지한다.
+
+---
+
+## 4. Crawler Workflow
+
+크롤러는 FE/BE/AI와 CI 목적이 다르다.
+
+| 구분 | FE / BE / AI | Crawler |
+| --- | --- | --- |
+| 실행 환경 | EC2 또는 컨테이너 런타임 | ECS Fargate |
+| 배포 방식 | 이미지 태그 교체 | 태스크 정의 리비전 등록 |
+| 주요 실패 양상 | 빌드/테스트 실패를 CI에서 확인 가능 | 빌드는 성공하지만 Selenium 실행 시 브라우저가 뜨지 않을 수 있음 |
+
+Selenium 크롤러는 Python 코드만 있어서는 동작하지 않는다. 실제 웹페이지를 렌더링할 브라우저와, Selenium 명령을 브라우저에 전달하는 드라이버가 함께 필요하다.
+
+```text
+Python crawler code
+  ↓
+Selenium
+  ↓
+ChromeDriver
+  ↓
+Chromium
+```
+
+CI의 목적은 Fargate 운영 환경 전체를 검증하는 것이 아니다.  
+GitHub Actions에서 `docker run`은 GitHub runner의 Docker 환경에서 실행되며, ECS Fargate와 커널, 보안 프로파일, 네트워크, 리소스 제한이 다르다.
+
+따라서 크롤러 CI의 목적은 다음으로 제한한다.
+
+```text
+이 Docker 이미지 안에 Selenium 실행에 필요한 브라우저 구성 요소가 제대로 들어 있는가?
+```
+
+### CI와 CD의 역할 분리
+
+| 검증 항목 | 담당 단계 |
+| --- | --- |
+| Chromium / ChromeDriver가 이미지 안에 존재하는가 | CI |
+| Chromium과 ChromeDriver 메이저 버전이 일치하는가 | CI |
+| Selenium이 컨테이너 안에서 로컬 HTML을 열 수 있는가 | CI |
+| Fargate task가 실제로 기동되는가 | CD |
+| Fargate task role 권한이 맞는가 | CD |
+| Fargate 네트워크 설정이 맞는가 | CD |
+| Fargate 메모리 제한 안에서 실행되는가 | CD |
+
+### Chromium을 사용하는 이유
+
+크롤러 컨테이너에서는 Google Chrome 대신 Chromium을 사용한다.
+
+| 구분 | Chrome | Chromium |
+| --- | --- | --- |
+| 성격 | Google 공식 브라우저 | 오픈소스 기반 브라우저 |
+| 설치 | Google repository 추가가 필요한 경우가 많음 | Debian/Ubuntu apt로 설치 가능 |
+| 컨테이너 구성 | 상대적으로 복잡 | 상대적으로 단순 |
+
+크롤러 이미지는 `chromium`과 `chromium-driver`를 함께 설치한다.  
+둘의 메이저 버전이 맞지 않으면 Docker 이미지 빌드는 성공하더라도 Selenium WebDriver 세션 생성 시점에 실패할 수 있다.
+
+Selenium Manager가 실행 시점에 인터넷에서 ChromeDriver를 다운로드하지 않도록, 코드에서 브라우저와 드라이버 경로를 명시한다.
+
+```python
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.chrome.options import Options
+
+options = Options()
+options.binary_location = "/usr/bin/chromium"
+
+service = Service(executable_path="/usr/bin/chromedriver")
+
+driver = webdriver.Chrome(service=service, options=options)
+```
+
+이렇게 하면 이미지 안에 포함된 Chromium / ChromeDriver 조합을 사용하므로, 운영 실행 시점의 네트워크 의존성을 줄이고 버전 불일치 가능성을 낮출 수 있다.
+
+### 컨테이너 전용 실행 옵션
+
+Selenium은 일반 로컬 PC가 아니라 컨테이너 환경에서 실행되므로 Chrome 옵션을 명시해야 한다.
+
+| 옵션 | 필요한 이유 |
+| --- | --- |
+| `--headless=new` | 화면 없는 서버 환경에서 브라우저 실행 |
+| `--no-sandbox` | 컨테이너 권한 환경에서 Chromium 실행 실패 방지 |
+| `--disable-dev-shm-usage` | Docker/Fargate의 작은 `/dev/shm` 문제 회피 |
+| `--disable-gpu` | GPU 없는 서버 환경에서 오류 방지 |
+
+`/dev/shm`은 Chrome이 렌더링 과정에서 사용하는 메모리 기반 임시 공간이다. Docker/Fargate에서는 기본 크기가 작아 페이지 로딩 중 탭 크래시가 발생할 수 있다.
+
+일반 Docker에서는 `--shm-size`로 `/dev/shm` 크기를 키울 수 있지만, Fargate에서는 해당 방식을 사용할 수 없다. 따라서 Chromium이 `/dev/shm` 대신 `/tmp`를 사용하도록 `--disable-dev-shm-usage` 옵션을 추가한다.
+
+CI에서도 `--shm-size`를 별도로 키우지 않는다. GitHub runner에서만 사용할 수 있는 조건으로 테스트가 통과하면, Fargate에서는 실패할 수 있기 때문이다.
+
+### Crawler CI 흐름
+
+```text
+1. 코드 checkout
+2. Docker 이미지 빌드
+3. 빌드한 이미지를 GitHub runner Docker에 load
+4. 이미지 안에서 verify_stack 실행
+```
+
+`verify_stack`은 운영 환경 전체를 검증하는 테스트가 아니다.  
+이 스크립트는 이미지 안에 필요한 브라우저 스택이 정상적으로 들어 있는지 확인한다.
+
+```text
+crawler.verify_stack 역할
+
+1. chromium / chromedriver 바이너리가 존재하고 실행되는지 확인
+2. 두 메이저 버전이 일치하는지 확인
+3. Selenium WebDriver 세션이 생성되는지 확인
+4. 로컬 HTML 파일을 열어 title을 읽을 수 있는지 확인
+5. driver.quit()으로 브라우저 프로세스를 정상 종료하는지 확인
+```
+
+<details><summary>Crawler Workflow</summary>
+
+```yaml
+name: Lookddack Crawler CI
+
+on:
+  pull_request:
+    branches: [ "main" ]
+
+concurrency:
+  group: crawler-ci-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Crawler CI Pipeline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          load: true
+          tags: lookddak-crawler:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify browser stack in image
+        run: |
+          docker run --rm lookddak-crawler:ci \
+            python -m crawler.verify_stack
+```
+
+</details>
+
+따라서 크롤러 검증은 CI와 CD로 역할을 나눈다.
+
+```text
+CI = 이미지 안에 필요한 브라우저 스택이 들어 있는지 검증
+CD = 실제 Fargate 환경에서 task가 실행되는지 검증
+```
 
 </details>
 
