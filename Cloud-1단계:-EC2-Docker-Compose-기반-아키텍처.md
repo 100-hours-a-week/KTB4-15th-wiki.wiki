@@ -670,8 +670,8 @@ FastAPI | 512MB
 
 <details><summary><h1> 3. Docker compose 운영 전략 및 컨테이너 구성 명세</h1></summary>
 
-<p><strong>Docker volume - 미사용</strong></p>
 <ul>
+<li>Docker volume - <strong>PostgreSQL</strong></li>
 <li>전신사진·상품이미지·VTON 결과 → <strong>S3</strong></li>
 <li>DB 데이터 → <strong>RDS</strong></li>
 <li>세션/인증 상태 → REST API + RDS 기반이면 컨테이너 로컬에 저장할 이유가 없음</li>
