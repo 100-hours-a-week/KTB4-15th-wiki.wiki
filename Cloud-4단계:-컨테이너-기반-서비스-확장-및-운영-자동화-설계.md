@@ -126,7 +126,7 @@ https://www.opensend.com/post/new-vs-returning-visitors-statistics-ecommerce
 BE, AI BE | t3.medium | 2 | 4GB
 DB | t3.micro | 2 | 1GB
 
-### **2.1. 기존 DB 최대 한계**
+<details><summary><h2>2.1. 기존 DB 한계</h2></summary>
 
 #### 1. 사양
 
@@ -180,7 +180,9 @@ CPU QPS 최소치 | 280 QPS | 쿼리 실행 속도 1ms, Baseline CPU Performance
 RAM QPS 최소치 | 200 QPS | 현재 RAM 용량으로는 최악의 상황으로 계산 결과 최소 커넥션 풀 13개, 200 QPS 초과 시 대기 지연 폭증으로 사용자 이탈률 증가
 주요 병목 원인 | 메모리 (1GB) | 세션 가용 메모리(250MB) 제약으로 최대 커넥션이 13개로 제한됨
 
-<h3>2.2 BE, AI BE가 있는 기존 EC2 한계</h3>
+</details>
+
+<details><summary><h2>2.2. 기존 Backend 한계</h2></summary>
 <h4>1. 사양</h4>
 <ol>
 <li>2vCPU</li>
@@ -283,7 +285,11 @@ FastAPI(Python/uvicorn) | 500MB
     
 </details>
 
-<details><summary><h2>3. BE 인프라 확장 방향</h2></summary>
+</details>
+
+<details><summary><h2>3. 인프라 확장 방향</h2></summary>
+
+<details><summary><h2>3.1. BE 인프라 확장 방향</h2></summary>
 
 
 <details><summary><h3>3.1. Scale-Up / Scale-Out</h3></summary>
@@ -385,7 +391,7 @@ c8g.4xlarge | 16 | 32 GiB | Up to 15 Gigabit | EBS only | 0.71808
 </details>
 
 
-<details><summary><h2>4. DB 인프라 확장 방향</h2></summary>
+<details><summary><h2>3.2. DB 인프라 확장 방향</h2></summary>
 
 # DB(RDS) 설계 검토
 
@@ -943,4 +949,5 @@ RDS MySQL 기준으로 **자동 백업 + PITR** 방식을 사용한다.
 
 </details>
 
+</details>
 
