@@ -128,57 +128,661 @@ DB | t3.micro | 2 | 1GB
 
 <details><summary><h2>2.1. 기존 DB 한계</h2></summary>
 
-#### 1. 사양
+## V1 DB(RDS) 한계지점 파악
 
-1. 2vCPU
-2. RAM 1GB
+현재 v1 기준 RDS db.t3.micro를 사용중이며, 이 스펙에서의 한계지점 분석은 다음과 같다.
 
+*사양 — 2vCPU, RAM 1GB
 
-#### **2. 가용성 측정**
-
-
-<details><summary>산출 방법</summary>
-
-<h4><strong>1. CPU 처리량</strong></h4>
-<ul>
-<li>
-<p>1 QPS를 처리할 때마다 CPU 연산이 필수로 발생</p>
-<p>5000건의 데이터가 있고 SQL 쿼리 실행 속도가 vCPU 자원을 1건당 1ms 사용한다고 가정했을 때, 현재 인프라에서 (2vCPU) 버티는 QPS는</p>
-<p>CPU 사용률 100% → (2000ms / 1ms ) = 2000 QPS<br>
-CPU 사용률 10.4% → (2000ms / 1ms ) * 0.14(10.4%) = 280 QPS</p>
-<ul>
-<li>10.4%가 나온 이유 : t.X 인스턴스의 Baseline CPU Performance</li>
-</ul>
-<p><strong>결론: 1vCPU로는 최소 280QPS 처리량을 가진다.</strong></p>
-</li>
-</ul>
-<h4>2. RAM 처리량</h4>
-<p><strong>DB 세션 메모리 계산 (Peak 타임 기준)</strong></p>
-<p>MySQL 기본 설정 적용 시, 서비스에서 복잡한 쿼리가 실행될 때 커넥션 1개가 점유하는 최대 세션 메모리</p>
-
-구분 | 파라미터명 | 기본 설정값 (Byte / KB) | 메모리 점유량 (MB)
--- | -- | -- | --
-기본 스택 메모리 | thread_stack | 1,024 KB | 1.000 MB
-네트워크 버퍼 | net_buffer_length | 16 KB | 0.016 MB
-순차 읽기 버퍼 | read_buffer_size | 131,072 Byte | 0.125 MB
-랜덤 읽기 버퍼 | read_rnd_buffer_size | 262,144 Byte | 0.250 MB
-정렬 버퍼 | sort_buffer_size | 262,144 Byte | 0.250 MB
-조인 버퍼 | join_buffer_size | 262,144 Byte * 2 | 0.500 MB
-임시 테이블 상한 | tmp_table_size | 16,777,216 Byte | 16.000 MB
-최대 메모리 합계 | Peak Session Memory | - | 약 18.391 MB
+*현재 ERD(추후 변경 가능)
 
 
-<p><strong>결론</strong> : 기존 DB로는 200 QPS 이상의 쿼리가 발생하면 사용성이 매우 떨어져 이탈률이 증가한다.</p>
-<!-- notionvc: 91255622-1a60-4dde-a5b1-2583995a12a1 -->
+### 1-1.  데이터 크기 추정
 
-</details>
+- Buffer pool(InnoDB가 자주 쓰는 데이터와 인덱스를 RAM에 올려두는 공간)에 얼만큼의 데이터가 들어가는가?
+    
+    > **“자주 쓰는 데이터와 인덱스가 버퍼 풀 안에 들어가는가?”**
+    
+1. **Buffer Pool 크기**
+    
+    MySQL 8.4에서 버퍼풀 계산 방식:
+    
+    | 감지된 서버 메모리 | 버퍼 풀 크기 |
+    | --- | --- |
+    | 1GB 미만 | 128MB |
+    | 1GB ~ 4GB | 감지된 서버 메모리 × 0.5 |
+    | 4GB 초과 | 감지된 서버 메모리 × 0.75 |
+    
+    https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.MySQL.CommonDBATasks.Config.Size.8.4.html
+    
+    | 인스턴스 | RAM | MySQL 8.4 기준 버퍼 풀 | 비고 |
+    | --- | --- | --- | --- |
+    | `db.t3.micro` | 1GB | 약 128MB ~ 512MB | 1GB 경계에 있어 실측 필요 |
+    | `db.t3.medium` | 4GB | 약 1.8 ~ 2.0GB | 기존 2.5~3GB에서 정정 |
+    | `db.t3.large` | 8GB | 약 6.0GB | 워킹셋 여유 큼 |
+    | `db.m5.large` | 8GB | 약 6.0GB | 워킹셋 여유 큼 |
+    
+    `db.t3.micro`는 1GB 경계에 걸려 있다. RDS/OS 예약 메모리 때문에 MySQL이 감지하는 메모리가 1GB 미만으로 잡히면 버퍼 풀이 128MB가 될 수 있고, 1~4GB 구간으로 잡히면 약 512MB가 될 수 있다.
+    
 
+1. **Row 크기 근거 분류**
+    
+    
+    | 분류 | 예시 | 근거 수준 |
+    | --- | --- | --- |
+    | MySQL 명세 | `BIGINT`, `INT`, `DATETIME`, `ENUM`, `VARCHAR` 길이 바이트 | 높음 |
+    | 형식으로 결정 | `password_hash` bcrypt 60자, URL 형식 | 높음 |
+    | 실측 기반 | 29CM 상품명, 카테고리, URL, 이미지 URL | 중간 |
+    | 서비스 구조 기반 | 채팅 메시지 수, 메시지 종류별 길이 | 높음 |
+    | 제약으로 확정 | `recommendation_reason` 최대 60자 | 높음 |
+    | 순수 가정 | `notification.payload`, 일부 평균 문자열 길이 | 낮음 |
+    
+    숫자 타입의 저장 크기는 MySQL 공식 문서를 기준으로 한다.
+    
+    https://dev.mysql.com/doc/refman/8.4/en/storage-requirements.html
+    
+    보조 인덱스 크기는 InnoDB 구조를 기준으로 계산한다.
+    
+    https://dev.mysql.com/doc/refman/8.4/en/innodb-index-types.html
+    
+2. **LLM 벤치마크 데이터 검토**
+    
+    https://arxiv.org/html/2309.11998
+    
+    https://arxiv.org/pdf/2405.01470
+    
+    실제 사람들이 LLM/챗봇을 어떻게 쓰는지 모은 대규모 대화 로그 데이터셋 논문”
+    
+    | 구분 | LMSYS-Chat-1M | WildChat |
+    | --- | --- | --- |
+    | 데이터 출처 | Vicuna demo, Chatbot Arena | Hugging Face Spaces의 ChatGPT/GPT-4 챗봇 |
+    | 모델 범위 | 25개 LLM, 여러 오픈/상용 모델 | GPT-3.5/GPT-4 API 계열 중심 |
+    | 규모 | 100만 대화 | 100만+ 대화, 250만+ turn |
+    | 강조점 | multi-model 비교, safety benchmark, Arena-Hard 생성 | ChatGPT 사용 로그, 언어/지역/시간 분석, toxicity/jailbreak |
+    | 관련 분야 | LLM 데이터셋, 평가, safety, instruction tuning | LLM 데이터셋, 사용자 행동, safety, instruction tuning |
+    
+    다만 현재 LookDDak 서비스는 범용 챗봇이 아니라 “조건 수집 → 확인 → 추천 결과”로 흐름이 고정된 서비스다.
+    
+    따라서 LMSYS, WildChat의 평균 메시지 길이를 그대로 적용하면 과대추정될 수 있다. 이 문서에서는 범용 LLM 벤치마크는 참고 자료로만 사용하고, 실제 계산은 서비스 대화 구조를 기준으로 한다.
+    
 
-평가 항목 | 한계 수치 | 근거
--- | -- | --
-CPU QPS 최소치 | 280 QPS | 쿼리 실행 속도 1ms, Baseline CPU Performance : 10.4%
-RAM QPS 최소치 | 200 QPS | 현재 RAM 용량으로는 최악의 상황으로 계산 결과 최소 커넥션 풀 13개, 200 QPS 초과 시 대기 지연 폭증으로 사용자 이탈률 증가
-주요 병목 원인 | 메모리 (1GB) | 세션 가용 메모리(250MB) 제약으로 최대 커넥션이 13개로 제한됨
+1. **서비스 대화 구조 기반 `chat_message` 크기 산정**
+    
+    우리 서비스의 대화 흐름은 범용 챗봇이 아니라 **목적형 추천 대화**에 가깝다.
+    
+    따라서 메시지 종류가 제한되어 있고, 종류별 길이를 설계로부터 유도할 수 있다.
+    
+    *Happy Path(사용자가 수정을 요청하지 않고 1회에 추천이 끝나는 경우)
+    
+    | # | 발신 | 메시지 성격 | 길이 특성 |
+    | --- | --- | --- | --- |
+    | 1 | 사용자 | 첫 조건 입력 | 자유 서술 |
+    | 2 | AI | 조건 요약 및 확인 | 템플릿 + 조건 슬롯 |
+    | 3 | 사용자 | 확인 응답 | 초단문 |
+    | 4 | AI | 추천 결과 안내 | 짧은 안내 또는 NULL 가능 |
+    - 수정 경로가 1회 발생하면 메시지는 약 8행까지 증가할 수 있음
+        
+        
+        | 경로 | 메시지 수 | content 총합 | 메시지당 평균 |
+        | --- | --- | --- | --- |
+        | Happy path | 4행 | 약 483B | 약 121B |
+        | 수정 1회 | 8행 | 약 864B | 약 108B |
+        | 가중평균, 수정률 40% | 약 5.6행 | 약 636B | 약 114B |
+        
+        수정률 40%는 WildChat의 멀티턴 비율을 참고한 가정이며, 우리 서비스와 직접적으로 동일한 조건은 아니다.
+        
+    
+    - `chat_message` 1행 크기 계산
+        
+        
+        | 구성 | 바이트 | 근거 |
+        | --- | --- | --- |
+        | `id` + `chat_room_id` | 16B | `BIGINT` 2개 |
+        | `sender_type` | 1B | `ENUM` |
+        | `message_type` | 약 12B | 평균 문자열 추정 |
+        | `created_at` | 5B | `DATETIME` |
+        | InnoDB 행 오버헤드 | 약 25B | 행 헤더, NULL 비트맵 등 |
+        | `content` | 약 114B | 서비스 대화 구조 기반 산출 |
+        | `chat_message` 행 데이터 | 약 173B | 합산 |
+        
+        `chat_message`에는 `(chat_room_id, created_at)` 보조 인덱스를 가정한다(최소 인덱스 가정)
+        
+        ```
+        보조 인덱스 크기
+        = 인덱스 컬럼 바이트 합 + PK 바이트 + 레코드 오버헤드
+        = (8 + 5 + 8 + 10) × 1.3
+        = 약 40B
+        
+        173B + 40B
+        = 약 213B
+        ```
+        
+
+1. **`recommendation_product` 크기 산정**
+    
+    `recommendation_product`는 추천 결과에 노출된 상품 5개를 저장한다.
+    
+    이 테이블은 30일 데이터 크기에서 가장 큰 비중을 차지할 수 있다.
+    
+    이번 계산에서는 `recommendation_reason` 길이를 **최대 60자**로 제한한다.
+    
+    ```
+    recommendation_reason 최대 60자
+    한글 UTF-8 기준 1자 3B
+    60자 × 3B = 180B
+    ```
+    
+    `recommendation_reason`은 AI가 생성하지만, 클라우드 설계에서는 AI 서버 자체의 처리량과 GPU Serving 확장성은 제외한다.
+    
+    다만 AI가 생성한 결과가 DB에 저장되므로, **저장되는 텍스트 길이 제약은 클라우드 DB 용량 산정에 포함한다.**
+    
+    | 구성 | 바이트 | 근거 |
+    | --- | --- | --- |
+    | 기본 숫자 컬럼 | 약 24B | `id`, `product_id`, `recommendation_id` |
+    | 상품 스냅샷 정보 | 약 79B | `product.name` 실측값과 표시 정보 반영 |
+    | 가격/상태 스냅샷 | 약 20B | 가격, 상태값 등 |
+    | `recommendation_reason` | 최대 180B | 60자 제한 |
+    | InnoDB 행 오버헤드 | 약 20B | 행 헤더 등 |
+    | 행 데이터 | 약 323B | 합산 |
+    | `(recommendation_id)` 인덱스 | 약 34B | 보조 인덱스 |
+    | 데이터 + 인덱스 | 약 357B | 합산 |
+    
+    따라서 `recommendation_reason`을 60자로 제한하면, `recommendation_product`는 1행당 약 **357B**로 본다.
+    
+
+#### i. row 크기 추정
+
+| 테이블 | 데이터 크기 | 인덱스 크기 | 합계 | 근거 |
+| --- | --- | --- | --- | --- |
+| `product` | 약 420B | 약 33B | 약 453B | 29CM 실측 샘플 + InnoDB 페이지 여유 반영 |
+| `chat_message` | 약 173B | 약 40B | 약 213B | 대화 구조 기반 `content` 평균 114B + 인덱스 |
+| `recommendation_product` | 약 323B | 약 34B | 약 357B | `recommendation_reason` 최대 60자 제한 + 인덱스 |
+| `fitting_result` | 약 400B | 약 34B | 약 434B | 이미지 URL + `ai_comment` |
+| `fitting_temp_result` | 약 400B | 약 34B | 약 434B | 이미지 URL + `ai_comment` |
+| `notification` | 약 300B | 약 40B | 약 340B | payload JSON 추정 + 조회 인덱스 |
+| `fitting_job_product` | 약 200B | 약 34B | 약 234B | 상품명/이미지 스냅샷 + FK 인덱스 |
+| `member_profile` | 약 180B | 약 34B | 약 214B | 신체 정보 + 이미지 URL + `member_id` 인덱스 |
+| `member` | 약 140B | 약 62B | 약 202B | email + password_hash + email 인덱스 |
+| `chat_room` | 약 70B | 약 40B | 약 110B | `(member_id, updated_at)` 인덱스 |
+| `recommendation` | 약 55~70B | 약 34B | 약 90~104B | `member_id`, `message_id` 조회 가정 |
+| `fitting_job` | 약 55~70B | 약 34B | 약 90~104B | `member_id` 조회 가정 |
+| `wishlist` | 약 65B | 약 84B | 약 149B | `(member_id, product_id)` UNIQUE 인덱스 가정 |
+
+Product 행 크기
+
+https://apify.com/kdatafactory/29cm-scraper
+
+| 컬럼 | 바이트 | 근거 |
+| --- | --- | --- |
+| `id` BIGINT | 8B | 고정 |
+| `product_code` | 7B | 29CM 상품 ID 샘플 |
+| `name` | 79B | 실측 78B + 길이 바이트 |
+| `category` | 47B | 실측 46B + 길이 바이트 |
+| `image_url` | 73B | 실측 71B + 길이 바이트 |
+| `purchase_url` | 41B | 실측 39B + 길이 바이트 |
+| `previous_price` / `current_price` | 8B | INT 2개 |
+| `color` | 약 10B | 추정 |
+| `sale_status` | 1B | ENUM |
+| `wish_count` / `click_count` | 16B | BIGINT 2개 |
+| `created_at` / `updated_at` | 10B | DATETIME 2개 |
+| InnoDB 행 헤더 + 트랜잭션 ID + NULL 비트맵 | 약 20B | InnoDB 오버헤드 |
+| 논리적 행 크기 | 약 320B | 합산 |
+
+InnoDB는 16KB 페이지를 항상 꽉 채워 쓰지 않기 때문에, 삽입/수정으로 인한 페이지 여유를 약 1.3배 반영한다.
+
+논리적 행 크기 320B × 1.3
+= 약 420B
+
+또한 InnoDB 페이지 여유 1.3배는 모든 테이블에 동일하게 적용하지 않는다. product는 가격 갱신 UPDATE가 반복되는 테이블이므로 페이지 단편화 가능성을 고려해 1.3배를 반영한다. 반면 chat_message와 recommendation_product는 대부분 INSERT 후 수정이 거의 없는 append-only 성격의 테이블이므로, 동일한 1.3배를 적용하면 과대추정될 수 있다.
+
+따라서 이 문서에서는 다음 기준을 사용한다.
+
+- `product`: 페이지 여유 1.3배 반영
+- `chat_message`: 실제 행 크기 + 필요한 보조 인덱스만 반영
+- `recommendation_product`: 실제 행 크기 + 필요한 보조 인덱스만 반영
+- 나머지 테이블: 데이터 크기와 주요 인덱스 크기를 분리해서 계산
+
+#### ii. Row가 쌓이는 개수: 하루 증가량
+
+테이블은 두 종류로 나눠서 본다.
+
+**A. 사용자 수만큼만 늘어나는 테이블**
+
+- 회원 1명당 1행 수준으로 증가한다.
+- `member`, `member_profile`이 해당
+
+**B. 사용할 때마다 계속 쌓이는 테이블**
+
+- 채팅, 추천, 피팅처럼 사용 행동이 발생할 때마다 계속 증가한다.
+- `chat_message`, `recommendation_product`, `chat_room`, `fitting_job` 등이 해당
+
+DAU 200K 기준 하루 증가량은 다음과 같이 가정한다.
+
+| 테이블 | 버전 | 하루 증가 | 근거 |
+| --- | --- | --- | --- |
+| `chat_message` | V1 | 약 1,120,000행 | DAU 200K × 세션당 메시지 5.6행 |
+| `recommendation_product` | V1 | 약 1,000,000행 | DAU 200K × 추천 상품 5개 |
+| `recommendation` | V1 | 약 200,000행 | DAU 200K × 추천 1회 |
+| `chat_room` | V1 | 약 200,000행 | 세션당 방 1개 |
+| `fitting_job_product` | V1 | 약 90,000행 | 피팅 이용률 30% × 상품 1.5개 |
+| `fitting_job` | V1 | 약 60,000행 | 피팅 이용률 30% |
+| `fitting_temp_result` | V1 | 약 60,000행 | 만료 삭제, 장기 누적 제외 |
+| `wishlist` | V1 | 약 60,000행 | 찜 이용률 20~30% |
+| `notification` | V2 | 약 50,000행 | 가격 알림 |
+| `fitting_result` | V2 | 약 18,000행 | 피팅 결과 저장 |
+| `member` / `member_profile` | V1 | 총 100만행 | MAU 100만 가정 |
+| `product` | V1 | 100만 사전 적재 + 자연 증가 | 29CM 상품 캐싱 정책 |
+
+#### iii. 30일 후 데이터 크기 추정
+
+| 테이블 | 계산 기준 | 30일 후 크기 |
+| --- | --- | --- |
+| `recommendation_product` | 30M행 × 357B | 약 10.7GB |
+| `chat_message` | 33.6M행 × 213B | 약 7.2GB |
+| `chat_room` | 6M행 × 110B | 약 0.66GB |
+| `fitting_job_product` | 2.7M행 × 234B | 약 0.63GB |
+| `recommendation` | 6M행 × 90~104B | 약 0.54~0.62GB |
+| `product` | 100만행 × 453B | 약 0.45GB |
+| `wishlist` | 1.8M행 × 149B | 약 0.27GB |
+| `fitting_job` | 1.8M행 × 90~104B | 약 0.16~0.19GB |
+| `fitting_temp_result` | 24시간 TTL 기준 | 약 0.03GB |
+| `member` + `member_profile` | 100만명 × 약 416B | 약 0.41GB |
+| 합계 | 일반 인덱스 기준 | 약 20~21GB |
+
+단, V2에서 대화 검색용 `FULLTEXT(chat_message.content)` 인덱스를 추가하면 별도 계산이 필요하다. FULLTEXT 인덱스는 일반 보조 인덱스와 다르게 문장을 토큰 단위로 쪼개 저장하므로 원문 대비 추가 공간이 크게 붙을 수 있다.
+
+즉, 위 20~21GB는 다음을 포함한다.
+
+- 일반 데이터
+- PK
+- 주요 조회용 보조 인덱스
+
+하지만 다음은 포함하지 않는다.
+
+- 대화 검색용 FULLTEXT 인덱스
+- 장기 보관 데이터
+- 백업 스토리지
+- binlog/redo log 등 운영 로그
+- S3에 저장되는 이미지 원본
+
+#### iv. Working Set 계산
+
+Working set은 전체 데이터가 아니라 **실제 서비스가 반복적으로 접근하는 데이터와 인덱스의 크기**다.
+
+예를 들어 `chat_message`가 30일에 약 7.2GB 쌓여도, 사용자가 주로 조회하는 것은 최근 대화다. 따라서 30일 전체 메시지가 전부 Buffer pool에 들어갈 필요는 없다.
+
+Working set은 다음 3단계로 계산한다.
+
+```
+1. 테이블별 데이터 + 인덱스 크기를 계산한다.
+2. 테이블별로 실제로 자주 접근되는 hot 범위를 정한다.
+3. 데이터 + 인덱스 크기 × hot 비율을 합산한다.
+```
+
+테이블별 hot 범위 가정은 다음과 같다.
+
+| 테이블 | Hot 범위 | 근거 |
+| --- | --- | --- |
+| `chat_message` | 최근 1~2일치 | 채팅방 조회는 보통 최근 메시지를 조회 |
+| `recommendation_product` | 최근 1~2일치 | 추천 결과는 생성 직후 조회가 많고 과거 재조회는 적음 |
+| `wishlist` | 전체 | 찜 목록, 중복 체크, 가격 알림 배치에서 사용 |
+| `product` | 현실 20~40%, 최악 100% | 인기 상품 접근 편중 가정 |
+| `member` / `member_profile` | email 인덱스 전체 + DAU 데이터 | 로그인은 email 인덱스 사용, 데이터 접근은 DAU 중심 |
+| 기타 테이블 | 당일분 | 피팅, 채팅방, 추천 이력은 생성 직후 접근이 많음 |
+
+계산 예시:
+
+```
+chat_message:
+30일 전체 크기 약 7.2GB
+최근 1일치 hot
+= 7.2GB / 30일
+= 약 0.24GB
+
+recommendation_product:
+30일 전체 크기 약 9.7GB
+최근 1일치 hot
+= 9.7GB / 30일
+= 약 0.32GB
+
+product:
+100만 행 기준 약 0.45GB
+상위 20~40% 상품만 hot하다고 가정
+= 0.45GB × 20~40%
+= 약 0.09~0.18GB
+
+기준값은 약 0.12GB로 둔다.
+```
+
+이를 기준으로 현실 시나리오와 최악 시나리오를 나누면 다음과 같다.
+
+| 테이블 | 현실 시나리오 | 최악 시나리오 | 최악 가정 |
+| --- | --- | --- | --- |
+| `recommendation_product` | 약 0.36GB | 약 0.72GB | 최근 2일치 hot |
+| `chat_message` | 약 0.24GB | 약 0.48GB | 최근 2일치 hot |
+| `wishlist` | 약 0.27GB | 약 0.27GB | 전체 hot |
+| `product` | 약 0.12GB | 약 0.45GB | 100만 행 전체 hot |
+| `member` + `member_profile` | 약 0.13GB | 약 0.41GB | 전체 hot |
+| 기타 | 약 0.13GB | 약 0.20GB | 2일치 hot |
+| 합계 | **약 1.25GB** | **약 2.53GB** | - |
+
+`wishlist`는 전체 hot으로 보는 것이 타당하다. 찜 목록 조회, 중복 찜 체크, 가격 알림 배치에서 계속 사용될 수 있기 때문이다.
+
+#### V. Buffer pool과 Working set 비교
+
+| 인스턴스 | RAM | MySQL 8.4 기준 Buffer pool | 비고 |
+| --- | --- | --- | --- |
+| `db.t3.micro` | 1GB | 약 128MB~512MB | 1GB 경계라 실측 필요 |
+| `db.t3.medium` | 4GB | 약 1.8~2.0GB | 현실 시나리오 수용 가능 |
+| `db.t3.large` | 8GB | 약 6.0GB | 최악 시나리오도 수용 가능 |
+
+https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.MySQL.CommonDBATasks.Config.Size.8.4.html
+
+| 인스턴스 | Buffer pool | 현실 시나리오 1.21GB | 최악 시나리오 2.49GB |
+| --- | --- | --- | --- |
+| `db.t3.micro` | 0.13~0.5GB | 수용 불가 | 수용 불가 |
+| `db.t3.medium` | 1.8~2.0GB | 수용 가능 | 초과 가능 |
+| `db.t3.large` | 약 6.0GB | 수용 가능 | 수용 가능 |
+
+db.t3.micro는 현실 시나리오에서도 working set의 약 10~41%만 Buffer pool에 올릴 수 있다. 만약 V1에서 트래픽이 증가해 메모리 병목이 생긴다면, 그 원인은 세션 메모리보다 **Buffer pool 부족으로 인한 디스크 I/O 증가**일 가능성이 더 크다.
+
+db.t3.medium은 “충분히 여유 있음”이 아니라, **현실 시나리오 기준 조건부 가능**으로 판단한다.
+
+#### 행 크기 분석 근거 수준
+
+| 항목 | 근거 수준 | 설명 |
+| --- | --- | --- |
+| `BIGINT = 8B` | 공식 명세 | MySQL 데이터 타입 저장 크기 |
+| `INT = 4B` | 공식 명세 | MySQL 데이터 타입 저장 크기 |
+| `DATETIME = 5B` | 공식 명세 | MySQL 5.6.4 이후 temporal type 저장 크기 |
+| `ENUM = 1B` | 공식 명세 | 값 개수가 255개 이하일 때 1B |
+| `VARCHAR` 길이 바이트 | 공식 명세 | 255B 이하면 1B, 초과 가능하면 2B |
+| `TEXT` 길이 바이트 | 공식 명세 | 실제 데이터 + 길이 prefix |
+| NULL 비트맵/행 헤더 | InnoDB 구조 기반 | 정확한 값은 row format에 따라 달라질 수 있어 근사 |
+| 보조 인덱스에 PK 포함 | InnoDB 구조 기반 | InnoDB secondary index는 PK 값을 함께 저장 |
+| 29CM `name/category/url/image_url` 길이 | 실측 1건 | Apify 29CM scraper 샘플 1건 기준 |
+| `product.color ~10B` | 가정 | 샘플에 별도 color 필드 없음 |
+| `message_type ~12B` | 가정 | 실제 enum/string 값 확정 필요 |
+| `chat_message.content 114B` | 서비스 구조 기반 산출 | 우리 대화 플로우의 메시지 종류별 길이 계산 |
+| `수정률 40%` | 가정 + 참고 | WildChat 멀티턴 비율 참고, 직접 근거는 아님 |
+| `recommendation_reason 최대 60자` | 설계 제약 | 가정이 아니라 팀이 제한하기로 한 값 |
+| `notification.payload ~300B` | 가정 | 실제 JSON 구조 필요 |
+| `ai_comment` 길이 | 가정 또는 제약 필요 | 최대 글자 수 정하면 확정 가능 |
+
+### 1-2. SQL 매핑
+
+- **가벼움**: PK나 유니크 인덱스로 1건 조회/삽입
+- **보통**: 인덱스 범위 조회 + LIMIT, 조인 1개
+- **주의**: 쿼리 자체는 단순하지만 특정 행에 쓰기가 몰릴 수 있음
+- **무거움**: 정렬·집계, 조인 2개 이상, 또는 인덱스를 못 타는 쿼리
+- **심각**: 일반 인덱스를 사용할 수 없어 전체 스캔 가능성이 높은 쿼리
+
+#### v1
+
+| # | 화면 / 동작 | SQL | R/W | 동작 1회당 SQL | 세션당 발생 횟수 | 세션당 SQL 수 | 무게 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 로그인 | `SELECT member WHERE email=? AND deleted_at IS NULL` | R1 | 1 | 1 | 1 | 가벼움 |
+| 2 | 회원가입 | 중복체크 → `INSERT member` → `INSERT member_profile` | R1 W2 | 3 | 가입 시 1 | 3 | 가벼움 |
+| 3 | 채팅방 생성 | `INSERT chat_room` | W1 | 1 | 1 | 1 | 가벼움 |
+| 4 | 채팅방 목록 | `SELECT chat_room WHERE member_id ORDER BY updated_at DESC` | R1 | 1 | 1 | 1 | 보통 |
+| 5 | 채팅방 열기 | `SELECT chat_message WHERE chat_room_id ORDER BY created_at LIMIT n` | R1 | 1 | 1 | 1 | 보통 |
+| 6 | 메시지 전송 | `INSERT chat_message` | W1 | 1 | 5.6 | 5.6 | 가벼움 |
+| 7 | 채팅방 최근 메시지 갱신 | `UPDATE chat_room SET last_message_at=?` | W1 | 1 | 2.8 | 2.8 | 가벼움 |
+| **7.5** | **상품 upsert** | `INSERT product ... ON DUPLICATE KEY UPDATE` × 5 | W5 | 5 | 1 | 5 | 보통 |
+| 8 | 추천 저장 | `INSERT recommendation` + `INSERT recommendation_product` × 5 | W6 | 6 | 1 | 6 | 가벼움 |
+| 9 | 추천 결과 조회 | `recommendation_product JOIN product` + 찜 여부 | R2 | 2 | 1 | 2 | 보통 |
+| 10 | 상품 링크 클릭 | `UPDATE product SET click_count = click_count + 1` | W1 | 1 | 2 | 2 | 주의 |
+| 11 | 찜 추가/삭제 | `INSERT/DELETE wishlist` + `UPDATE product SET wish_count = wish_count ± 1` | W2 | 2 | 1 | 2 | 주의 |
+| 12 | 찜 목록 | `wishlist JOIN product WHERE member_id ORDER BY created_at DESC` | R1 | 1 | 1 | 1 | 보통 |
+| 13 | 피팅 후보 저장 | `INSERT fitting_candidate` | W1~2 | 1~2 | 1 | 1~2 | 보통 |
+| 14 | 피팅 요청 | `SELECT fitting_candidate` + `INSERT fitting_job` + `INSERT fitting_job_product` | R1 W2 | 3 | 1 | 3 | 보통 |
+| 15 | VTON 처리 대기 후 결과 저장 | `UPDATE fitting_job` + `INSERT fitting_temp_result` | W2 | 2 | 1 | 2 | 주의 |
+| 16 | 마이페이지 | `member JOIN member_profile` | R1 | 1 | 1 | 1 | 가벼움 |
+| 17 | 회원 프로필 이미지 수정 | `UPDATE member_profile SET full_body_image=?` | W1 | 1 | 필요 시 1 | 1 | 가벼움 |
+
+위 표는 “추천 대화 1회 + 피팅 요청 1회”를 포함한 목적형 세션 기준이다.
+이를 기준으로 세션당 SQL 수를 계산하면 다음과 같다.
+
+| 구분 | 세션당 SQL 수 |
+| --- | --- |
+| Read SQL | 약 7 |
+| Write SQL | 약 27~31 |
+| 합계 | 약 34~38 |
+
+다만 하루 전체 평균을 계산할 때는 **피팅 이용률 30%**를 반영해야 한다. 즉, 모든 사용자가 피팅을 요청한다고 보면 피팅 관련 SQL이 과대계산된다.
+
+```
+목적형 세션 기준:
+추천 1회 + 피팅 1회 포함
+
+DAU 평균 기준:
+피팅 관련 SQL × 피팅 이용률 30%
+```
+
+#### v2
+
+| # | 동작 | SQL | R/W | 동작 1회당 SQL | 세션당 발생 횟수 | 세션당 SQL 수 | 무게 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 18 | 대화 검색 | `SELECT chat_message WHERE content LIKE '%?%'` | R1 | 1 | 선택 기능 | 별도 산정 | 심각 |
+| 19 | 랭킹 | `SELECT product ORDER BY wish_count DESC LIMIT 20` | R1 | 1 | 선택 기능 | 별도 산정 | 보통~무거움 |
+| 20 | 알림 목록 | `SELECT notification WHERE member_id AND is_read=false` | R1 | 1 | 1 | 1 | 보통 |
+| 21 | VTON webhook 수신 | `UPDATE fitting_job` + `INSERT fitting_temp_result` | W2 | 2 | 피팅 요청 1회당 1 | 2 | 가벼움 |
+| 22 | webhook → 클라이언트 전달 | 설계 미정 | ? | ? | ? | ? | 미정 |
+| 23 | 피팅 결과 저장 | `INSERT fitting_result` | W1 | 1 | 피팅 결과 저장 시 1 | 1 | 가벼움 |
+| 24 | 가격 알림 배치 | `wishlist JOIN product WHERE wished_price >= current_price` + `INSERT notification × N` | R1 W×N | 대상자 수에 따라 증가 | 배치 | 별도 산정 | 무거움 |
+| **25** | **29CM 가격 갱신 배치** | `UPDATE product SET current_price, previous_price` × 갱신 대상 | **W×N** | 갱신 상품 수만큼 | 배치 | 별도 산정 | 보통~무거움 |
+| 26 | temp 결과 만료 삭제 | `DELETE FROM fitting_temp_result WHERE expires_at < NOW()` | W×N | 만료 행 수만큼 | 배치 | 별도 산정 | 보통 |
+| 27 | 알림 만료 삭제 | `DELETE FROM notification WHERE expires_at < NOW()` | W×N | 만료 행 수만큼 | 배치 | 별도 산정 | 보통 |
+
+#### i. 세션당 SQL 수
+
+현재 SQL 매핑표는 “사용자가 추천 대화를 진행하고, 주요 기능을 한 번씩 사용하는 세션”을 기준으로 한다.
+
+다만 실제 DAU 전체 평균에서는 모든 사용자가 피팅, 찜 목록, 마이페이지, 회원가입을 매번 수행하지 않는다. 따라서 세션당 SQL 수는 두 가지 기준으로 나누어 본다.
+
+| 동작 | R | W | 세션 발생률 | R 기여 | W 기여 |
+| --- | --- | --- | --- | --- | --- |
+| 로그인 | 1 | - | 1.0 | 1.0 | - |
+| 채팅방 생성 | - | 1 | 1.0 | - | 1.0 |
+| 채팅방 목록 | 1 | - | 1.0 | 1.0 | - |
+| 채팅방 열기 | 1 | - | 1.0 | 1.0 | - |
+| 메시지 전송 | - | 5.6 | 1.0 | - | 5.6 |
+| 채팅방 최근 메시지 갱신 | - | 2.8 | 1.0 | - | 2.8 |
+| 상품 upsert | - | 5 | 1.0 | - | 5.0 |
+| 추천 저장 | - | 6 | 1.0 | - | 6.0 |
+| 추천 결과 조회 | 2 | - | 1.0 | 2.0 | - |
+| 상품 링크 클릭 | - | 1 | 2.0 | - | 2.0 |
+| 찜 추가/삭제 | - | 2 | 1.0 | - | 2.0 |
+| 찜 목록 | 1 | - | 0.5 | 0.5 | - |
+| 피팅 후보 저장 | - | 1.5 | 0.3 | - | 0.45 |
+| 피팅 요청 | 1 | 2 | 0.3 | 0.3 | 0.6 |
+| VTON 결과 저장 | - | 2 | 0.3 | - | 0.6 |
+| 마이페이지 | 1 | - | 0.2 | 0.2 | - |
+| 회원가입 | 1 | 2 | 0.05 | 0.05 | 0.1 |
+| 프로필 이미지 수정 | - | 1 | 0.05 | - | 0.05 |
+| **합계** |  |  |  | **6.05** | **26.2** |
+
+| 기준 | Read | Write | 합계 | 쓰기 비율 |
+| --- | --- | --- | --- | --- |
+| 목적형 세션 | 약 8 | 약 30 | 약 38 | 약 79% |
+| DAU 평균 | 약 6.1 | 약 26.2 | 약 32 | 약 81% |
+
+목적형 세션은 사용자가 추천 대화, 상품 클릭, 찜, 피팅까지 한 번에 수행하는 경우다. 반면 DAU 평균은 기능별 이용률을 반영한 값이다.
+
+피팅 이용률 30%는 기존 가정이고, 이외에 찜 목록 50%, 마이페이지 20%, 회원가입 5%, 프로필 이미지 수정 5%로 가정했다. 
+
+#### ii. DB 부하가 집중되는 경로
+
+세션당 SQL 수를 보면 DB 부하가 여러 기능에 고르게 분산되어 있지 않다. 대부분의 부하는 **“채팅 → 추천 저장” 경로**에서 발생한다.
+
+| 순위 | 동작 | 세션당 SQL | 비중 | R/W |
+| --- | --- | --- | --- | --- |
+| 1 | 추천 저장 | 6.0 | 약 18.6% | W |
+| 2 | 메시지 전송 | 5.6 | 약 17.3% | W |
+| 3 | 상품 upsert | 5.0 | 약 15.5% | W |
+| 4 | 채팅방 최근 메시지 갱신 | 2.8 | 약 8.7% | W |
+|  | **상위 4개 합계** | **19.4** | **약 60%** | **전부 Write** |
+
+LookDDak의 DB 부하는 여러 기능에 분산되어 있지 않다. 세션당 SQL의 약 60%가 **“대화 → 추천 저장”이라는 단일 경로**에서 발생하며, 이 경로의 SQL은 전부 쓰기 작업이다.
+
+따라서 **V2 DB 설계에서 가장 중요한 최적화 대상은 읽기 분산이 아니라, 추천 경로의 쓰기 횟수를 줄이는 것**이다.
+
+Read Replica는 읽기 트래픽을 분산할 수 있지만, 위 상위 4개 작업은 모두 Write이므로 Read Replica만으로는 핵심 병목을 해결하기 어렵다.
+
+#### iii. 쿼리 무게 분포
+
+V1에서는 개별 쿼리 자체가 복잡한 경우는 많지 않다. 대부분 PK 조회, FK 기반 조회, 단순 INSERT/UPDATE에 가깝다.
+
+| 등급 | V1 | V2 |
+| --- | --- | --- |
+| 가벼움 | 8개 | - |
+| 보통 | 7개 | 2개 |
+| 주의 | 3개 | 1개 |
+| 무거움 | 0개 | 2개 |
+| 심각 | 0개 | 1개 |
+
+V1의 모든 쿼리는 PK 또는 보조 인덱스를 사용하는 단건·소량 조회에 가깝다. 따라서 V1의 병목은 쿼리 복잡도보다는 **쿼리 개수, 쓰기 비율, Buffer pool 부족**에서 발생할 가능성이 높다.
+
+무거운 쿼리는 V2에서 처음 본격적으로 등장한다.
+
+| V2 위험 쿼리 | 이유 |
+| --- | --- |
+| 대화 검색 | `LIKE '%keyword%'`는 일반 인덱스를 사용할 수 없어 전체 스캔 가능 |
+| 가격 알림 배치 | `wishlist JOIN product` 후 대상자만큼 알림 INSERT 발생 |
+| 29CM 가격 갱신 배치 | 갱신 대상 상품 수만큼 대량 UPDATE 발생 |
+| 랭킹 조회 | 실시간 `ORDER BY wish_count`는 읽기는 가능하지만 쓰기 비용 증가 |
+
+따라서 V2에서는 단순히 RDS 스펙을 올리는 것뿐 아니라, 대화 검색 방식, 가격 알림 배치 방식, 랭킹 계산 방식을 함께 설계해야 한다.
+
+#### iv. 위험 항목
+
+| # | 항목 | 내용 | 대응 |
+| --- | --- | --- | --- |
+| 1 | hot row 경쟁 | `product.wish_count`, `product.click_count`가 인기 상품 단일 행에 집중될 수 있음 | 로그 테이블 + 배치 집계 또는 랭킹 스냅샷 |
+| 2 | VTON webhook 처리 안정성 | VTON 결과를 비동기 webhook으로 받기 때문에, webhook 중복 수신·실패·순서 꼬임이 발생할 수 있음 | `fitting_job.status` 상태 전이 검증, idempotency key, 중복 처리 방지 |
+| 3 | V2 배치 부하 | 가격 갱신, 가격 알림, 만료 삭제가 특정 시간대에 몰리면 피크 부하 발생 | 새벽 시간대 실행, chunk 처리, 백업 윈도우 회피 |
+| 4 | 대화 검색 | `LIKE '%keyword%'` 방식은 데이터가 쌓일수록 급격히 느려짐 | FULLTEXT, ngram, 검색 범위 제한 검토 |
+| 5 | 추천 저장 쓰기 집중 | 세션당 SQL의 큰 비중이 추천 저장 경로에 몰림 | bulk INSERT, upsert 최소화 |
+| 6 | VTON 결과 전달 방식 | webhook으로 서버는 결과를 받지만, 클라이언트가 완료 여부를 어떻게 알지는 별도 설계가 필요함 | polling, SSE, WebSocket 중 선택 |
+
+V2에서는 VTON 완료 여부를 **비동기 webhook 방식**으로 처리한다. 따라서 사용자가 피팅을 요청한 뒤 백엔드가 AI 서버 응답을 동기적으로 계속 기다리지 않는다.
+
+```
+1. Client가 피팅 요청
+2. Backend가 fitting_job 생성
+3. Backend가 AI 서버 또는 외부 VTON API에 요청 전송
+4. Client에는 "처리 중" 상태 응답
+5. VTON 처리가 끝나면 AI 서버가 Backend webhook URL로 결과 전송
+6. Backend가 fitting_job 상태를 COMPLETED 또는 FAILED로 갱신
+7. Backend가 fitting_temp_result 또는 fitting_result에 결과 저장
+8. Client는 polling / SSE / WebSocket 중 하나로 완료 여부 확인
+```
+
+이 구조에서는 기존의 “VTON 응답 대기 중 DB 커넥션 점유” 위험은 크게 줄어든다. 다만 webhook 방식에서는 클라이언트가 어떤 방식으로 완료 여부를 확인할지 결정하여야 한다.
+
+### 1-3. QPS 계산
+
+#### 1. 세션당 SQL
+
+```
+Read  6.05회
+Write 26.2회
+합계  32.25회
+```
+
+- write에서 5.0 빼기 → 상품을 추천 시점에 가져오는 게 아니라, 미리 배치로 수집해둠
+- V2에서 새로 생긴 항목 더하기
+    
+    ```
+    피팅 한도 확인      Read +0.3
+    알림 목록 조회      Read +1.0
+    피팅 결과 저장      Write +0.09
+    ```
+    
+
+```
+Read  = 6.05 + 0.3 + 1.0
+      = 7.35
+
+Write = 26.2 - 5.0 + 0.09
+      = 21.29 ≈ 21.3
+
+합계 = 7.35 + 21.3
+     = 28.65
+```
+
+결론은, 사용자 1명당 하루 평균 SQL 28.65회
+
+#### 2. 하루 전체 쿼리 수
+
+- DAU 20만
+    
+    ```
+    DAU 200,000명 × 사용자당 SQL 28.65회
+    = 5,730,000 쿼리/일
+    
+    //보수안
+    DAU 200,000명 × 사용자당 SQL 33.65회
+    = 6,730,000 쿼리/일
+    ```
+    
+
+#### 3.  평균 QPS
+
+```
+5,730,000 ÷ 86,400
+= 66.3 QPS
+
+//보수안
+6,730,000 ÷ 86,400
+= 77.9 QPS
+```
+
+#### 4. Peak QPS
+
+```
+평균 66.3 QPS × 피크 5
+= 331.5
+≈ 332 QPS
+
+평균 77.9 QPS × 피크 5
+= 389.5
+≈ 390 QPS
+```
+
+- 계절 spike 반영
+
+```
+피크 332 QPS × 계절 1.4
+= 464.8
+**≈ 464 QPS**
+
+// 보수안
+77.9 × 5 × 1.4
+= 545.3 QPS
+≈ 545 QPS
+```
+
+- R/W 비율
+    
+    ```
+    7.35 ÷ 28.65
+    = 25.7%
+    
+    21.3 ÷ 28.65
+    = 74.3%
+    
+    Read  = 464 × 25.7% ≈ 119 QPS
+    Write = 464 × 74.3% ≈ 345 QPS
+    ```
+    
+
+### 결론
+
+- v1의 db.t3.micro는 DAU 20만 규모에서는 working set이 buffer pool보다 커질 가능성이 높아, 메모리 부족으로 인한 병목이 발생할 가능성이 크다.
+- DAU 20만 기준 30일 동안 약 20~21GB의 데이터가 누적되고, 이 중 자주 접근되는 working set은 현실 시나리오 기준 약 1.25GB로 추정된다.
+- 이를 기준으로 보면 v2에서는 최소 db.t3.medium이 필요하며, 최악 시나리오까지 고려하면 db.t3.large가 더 안정적이다.
+- 서비스 부하는 DAU 평균 세션 기준 write 비중이 약 74~80%로 높기 때문에, read replica만으로는 핵심 병목을 해결하기 어렵다. 따라서 추천 저장, 메시지 저장, 상품 갱신 등 write 경로의 쿼리 수를 줄이는 전략이 필요하다.
 
 </details>
 
