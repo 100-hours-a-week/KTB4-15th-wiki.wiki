@@ -204,8 +204,7 @@
 
 <details><summary><h1>2. 아키텍처 설계</h1></summary>
 
-<img width="800" height="600" alt="Image" src="https://github.com/user-attachments/assets/aeabdca4-0937-4b3d-8efe-0668019578dd" />
-
+<img width="666" height="648" alt="image" src="https://github.com/user-attachments/assets/c918bbd3-490c-4b91-9183-de84fce5ac88" />
 
 <details>
 <summary><h3>2-1.</h3> <h3> On-premise VS CSP </h3></summary><br>
