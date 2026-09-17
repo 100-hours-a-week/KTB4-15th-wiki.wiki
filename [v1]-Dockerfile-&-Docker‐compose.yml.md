@@ -512,7 +512,7 @@ services:
     # 운영에서는 CI가 미리 push하므로 build 블록은 로컬 개발 편의용.
     build:
       context: ./nextjs
-      dockerfile: ../dockerfile/nextjs/Dockerfile
+      dockerfile: Dockerfile
     container_name: lookddak-nextjs
     restart: always
     expose:
@@ -557,7 +557,7 @@ services:
     image: ${ECR_REGISTRY}/lookddak-spring:${SPRING_IMAGE_TAG}
     build:
       context: ./spring
-      dockerfile: ../dockerfile/spring/Dockerfile
+      dockerfile: Dockerfile
     container_name: lookddak-spring
     restart: always
     expose:
@@ -605,7 +605,7 @@ services:
     image: ${ECR_REGISTRY}/lookddak-fastapi:${FASTAPI_IMAGE_TAG}
     build:
       context: ./fastapi
-      dockerfile: ../dockerfile/fastapi/Dockerfile
+      dockerfile: Dockerfile
     container_name: lookddak-fastapi
     restart: always
     expose:
@@ -627,6 +627,13 @@ services:
       # 반드시 stop_grace_period보다 작아야 함 (SIGKILL 전에 정상 종료를 마칠 시간 확보)
       UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN: "30"
       TZ: KST-9
+
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}
 
     healthcheck:
       # Python 내장 urllib.request로 헬스체크를 대체함
@@ -696,7 +703,6 @@ services:
           cpus: '1.0'
           memory: 1G
         reservations:
-          cpus: '0.5'
           memory: 512M
 
   certbot:
