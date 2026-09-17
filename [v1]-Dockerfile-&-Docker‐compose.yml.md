@@ -647,7 +647,10 @@ services:
       # -XX:+UseContainerSupport: JVM이 cgroup(컨테이너 limit)을 인식하게 함 (없으면 호스트 전체 메모리 기준으로 힙을 계산해 컨테이너 OOMKilled 유발)
       # -XX:MaxRAMPercentage=75.0: 힙 최대치를 limit의 75%로. 고정 MB(-Xmx) 대신 비율로 잡아 나중에 limit이 바뀌어도 이 값을 안 고쳐도 됨
       # -XX:MaxMetaspaceSize=192m: 메타스페이스는 RAM 비율 옵션이 없어 절대값으로 상한 지정. 없으면 클래스 로딩 많은 Spring 특성상 무제한으로 늘어날 수 있음
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=25.0 -XX:MaxMetaspaceSize=192m -XX:+UseContainerSupport"
+      # -Dnetworkaddress.cache.ttl=10: JVM은 InetAddress 레벨에서 DNS 조회 결과를 자체 캐싱하는데,
+      # 이 이미지엔 명시적 설정이 없어 JDK 내장 기본값(보통 30초)을 따른다. fastapi 등 다른 컨테이너를
+      # 재배포해서 IP가 바뀌면 그 캐시 창 동안은 옛날 IP로 연결을 시도하다 실패할 수 있어 짧게 고정한다.
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=25.0 -XX:MaxMetaspaceSize=192m -XX:+UseContainerSupport -Dnetworkaddress.cache.ttl=10"
       TZ: KST-9
 
     healthcheck:
