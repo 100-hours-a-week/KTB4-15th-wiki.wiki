@@ -15,4 +15,4 @@
 
 ## [1. Dockerfile 및 Docker-compose.yml]()
 
-## [2. CI/CD 파이프라인]()
+## [2. CI/CD 파이프라인](https://github.com/100-hours-a-week/KTB4-15th-wiki/wiki/%5BV1%5D-CI-CD-pipeline)
