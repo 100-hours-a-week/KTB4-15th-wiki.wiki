@@ -455,7 +455,59 @@ CMD ["python", "-m", "crawler.main"]
     ECR 이미지 태그에는 짧은 Git SHA를 사용하고, 이미지 label에는 전체 Git SHA를 기록합니다. 이를 통해 실행 중인 이미지가 어떤 커밋에서 만들어졌는지 확인하고 이전 이미지로 쉽게 롤백 가능
 
 ---
-## Docker-compose.yaml
+
+
+## 5. Docker-compose.yaml
+
+<h2><strong>네트워크 분리</strong></h2>
+<ul>
+<li><code>app-network</code>: nginx, nextjs, spring, fastapi 애플리케이션 계층 통신 네트워크</li>
+<li><code>db-network</code>: fastapi, postgresql DB에 접근하기 위해 분리해놓은 네트워크</li>
+</ul>
+<h2><strong>의존성 체인</strong></h2>
+<ul>
+<li>단순 depends_on(컨테이너 생성 순서만 보장)이 아니라 <code>condition: service_healthy</code>를 써서, <strong>healthcheck를 통과해야만</strong> 다음 서비스가 시작한다. DB 커넥션이 아직 안 열렸는데 fastapi가 뜨거나, fastapi가 안 떴는데 spring이 뜨는 상황을 막기 위함.</li>
+<li>단, 이 체크는 <strong>최초 기동 시 1회</strong>만 적용된다. 떠 있는 도중 하위 서비스가 죽어도 상위 서비스가 같이 내려가거나 재시작되진 않는다</li>
+</ul>
+<h3><strong>nginx</strong></h3>
+<ul>
+<li>유일하게 ports로 80/443을 호스트에 노출. 나머지는 다 expose만 써서 외부 진입점을 nginx 하나로 강제.</li>
+<li>이미지 리소스(0.5 cpu / 256M)가 다른 서비스보다 작은 이유: 단순 리버스 프록시라 요청을 처리하지 않고 전달만 하므로 CPU/메모리 사용량이 적음.</li>
+</ul>
+<h3><strong>nextjs</strong></h3>
+<ul>
+<li><code>max-old-space-size=384</code>: V8은 컨테이너 memory limit(cgroup)을 인식하지 못하고 호스트 전체 메모리 기준으로 힙을 잡으려 하므로, 컨테이너 limit(512M)의 약 75%로 명시적 상한을 걸어 OOMKilled를 방지.</li>
+</ul>
+<h3><strong>spring</strong></h3>
+<ul>
+<li><code>JAVA_TOOL_OPTIONS</code>: <code>XX:+UseContainerSupport</code>로 JVM이 cgroup limit을 인식하게 하고, <code>XX:MaxRAMPercentage=75.0</code>으로 힙 상한을 고정 MB가 아니라 limit 대비 비율로 잡음.</li>
+<li>메타스페이스는 비율 옵션이 없어 <code>XX:MaxMetaspaceSize=192m</code>로 절대값 지정 (없으면 클래스 로딩이 많은 Spring 특성상 무제한으로 늘어날 수 있음).</li>
+<li>리소스 (1 cpu / 1G): JVM 자체의 기본 오버헤드(메타스페이스, JIT, GC)가 Node/Python보다 크기 때문.</li>
+</ul>
+<h3><strong>fastapi</strong></h3>
+<ul>
+<li><code>WEB_CONCURRENCY=1</code>: Python은 JVM/Node처럼 힙 상한을 거는 옵션이 없어서, 워커 프로세스 수 자체를 제한하는 게 메모리 통제의 핵심</li>
+<li><code>MALLOC_ARENA_MAX=2</code>: glibc malloc이 멀티스레드 환경에서 락 경합을 줄이려 아레나를 계속 늘리는데, 그 과정에서 파편화로 실사용량보다 훨씬 큰 RSS를 점유하게 됨 (컨테이너 OOMKilled의 흔한 원인). 아레나 수를 2개로 제한해 방지.</li>
+</ul>
+<h3><strong>postgresql</strong></h3>
+<ul>
+<li><code>command</code>의 postgres 튜닝 파라미터는 컨테이너 limit(1G) 기준: <code>shared_buffers</code>는 전체의 ~25%, <code>effective_cache_size</code>는 실제 할당이 아니라 쿼리 플래너 힌트값, <code>work_mem</code>은 커넥션당 소모라 낮게 유지.</li>
+</ul>
+<h3><strong>certbot</strong></h3>
+<ul>
+<li><code>profiles: [&quot;ssl&quot;]</code>로 지정해 <code>docker compose up</code> 시 자동 실행되지 않게 함. 인증서 발급/갱신은 상시 필요한 작업이 아니라 명시적으로 호출할 때만 필요하기 때문.</li>
+<li>nginx와 볼륨(<code>certbot-certs</code>, <code>certbot-challenge</code>)을 공유: 발급된 인증서를 nginx가 읽어야 하고, HTTP-01 challenge 검증 요청도 nginx가 응답해야 하기 때문.</li>
+</ul>
+<h2><strong>공통 패턴</strong></h2>
+
+패턴 | 이유
+-- | --
+health check | 베이스 이미지(slim/noble)에 wget/curl이 기본 설치돼 있지 않음. 패키지를 추가 설치하느니 이미 있는 런타임으로 대체해 이미지 크기를 줄임
+graceful shutdown | SIGTERM을 받은 프로세스가 정상 종료를 마칠 시간을 먼저 확보하고, 그래도 안 끝나면 Docker가 SIGKILL로 강제 종료
+logging | 운영에서 CloudWatch Logs로 중앙 수집하기 위함.
+image + build 동시 지정 (nextjs/spring/fastapi) | 운영은 CI가 미리 push한 ECR 이미지를 pull, 로컬은 그 이미지가 없으므로 같은 파일로 자동 로컬 빌드 (이미지가 로컬에 이미 있으면 빌드를 건너뜀)
+
+
 
 ```docker
 networks:
