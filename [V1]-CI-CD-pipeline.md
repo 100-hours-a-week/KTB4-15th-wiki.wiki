@@ -1,4 +1,4 @@
-# 1. CI Pipeline
+<details><summary><h1>1. CI pipeline</h1></summary>
 
 ## **1. FE Workflow**
 
@@ -333,3 +333,10 @@ JSON 응답 수신
               cache-from: type=gha
               cache-to: type=gha,mode=max
     ```
+</details>
+
+<details><summary><h1>2. CD pipeline</h1></summary>
+
+
+
+</details>
