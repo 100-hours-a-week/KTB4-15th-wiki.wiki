@@ -1510,11 +1510,31 @@ jobs:
 
 ## 4. Crawler
 
-```sql
-1. Git SHA 7자리 태그 생성
-2. GitHub OIDC로 AWS build role 획득
-3. Docker 최종 이미지 빌드
-5. lookddak-crawler:로 ECR push
+```markdown
+## main 브랜치 push
+
+#### [build-and-push job]
+
+1. main 브랜치 Guard
+2. 체크아웃
+3. Git SHA 7자리 태그 생성
+4. OIDC로 build role 획득
+5. ECR 로그인
+6. Buildx 준비
+7. Docker 이미지 빌드 및 ECR push
+
+#### [deploy job]
+
+8. 체크아웃
+9. 배포 태그 결정 (push=방금 태그 / 롤백=입력받은 태그)
+10. OIDC로 deploy role 획득
+11. ECR 레지스트리 조회
+12. Task Definition 템플릿에 이미지 치환 → 새 리비전 등록
+13. CRAWL_MODE=smoke 오버라이드로 검증 태스크 실행
+14. 태스크 종료 대기
+15. 종료 코드 확인 (0이 아니면 파이프라인 중단, 이후 스텝 스킵)
+16. cheduled Task가 실행할 Task Definition을 교체 (새로운 이미지로 교체함)
+17. 결과를 Step Summary에 기록
 ```
 
 ```yaml
@@ -1527,16 +1547,13 @@ run-name: >-
       || format('Crawler rollback - {0}', inputs.image_tag) }}
 
 on:
-  # main이 갱신되면 자동 배포
   push:
     branches: ["main"]
-    # CD는 필수 상태 체크가 아니므로 경로 필터를 써도 머지가 막히지 않는다.
     paths-ignore:
       - "**.md"
       - "docs/**"
       - ".github/ISSUE_TEMPLATE/**"
 
-  # 수동 실행은 ECR에 이미 있는 이미지로 되돌리는 롤백 전용
   workflow_dispatch:
     inputs:
       image_tag:
@@ -1567,6 +1584,8 @@ jobs:
     permissions:
       id-token: write
       contents: read
+    outputs:
+      image_tag: ${{ steps.vars.outputs.tag }}
     steps:
       - name: Guard - main 브랜치 확인
         if: ${{ github.ref != 'refs/heads/main' }}
@@ -1603,6 +1622,140 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  deploy:
+    needs: build-and-push
+    if: ${{ !cancelled() && (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 배포할 이미지 태그 결정
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+            echo "롤백 실행 — 이미지: ${{ inputs.image_tag }}, 사유: ${{ inputs.reason }}"
+          else
+            echo "tag=${{ needs.build-and-push.outputs.image_tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: AWS 인증 - deploy role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.CRAWLER_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ECR 레지스트리 조회
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Task Definition 렌더링 및 등록
+        id: register-task-def
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.tag.outputs.tag }}
+        run: |
+          sed "s|<IMAGE_PLACEHOLDER>|${IMAGE}|g" \
+            ecs/crawler-task-def.template.json > crawler-task-def.json
+
+          ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://crawler-task-def.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          echo "task_def_arn=${ARN}" >> "$GITHUB_OUTPUT"
+
+      - name: 배포 검증 - smoke 모드 실행
+        id: smoke-test
+        env:
+          TASK_DEF_ARN: ${{ steps.register-task-def.outputs.task_def_arn }}
+        run: |
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "${{ vars.CRAWLER_CLUSTER }}" \
+            --task-definition "${TASK_DEF_ARN}" \
+            --launch-type FARGATE \
+            --network-configuration "{
+              \"awsvpcConfiguration\": {
+                \"subnets\": [\"${{ vars.CRAWLER_SUBNET_ID }}\"],
+                \"securityGroups\": [\"${{ vars.CRAWLER_SG_ID }}\"],
+                \"assignPublicIp\": \"ENABLED\"
+              }
+            }" \
+            --overrides '{
+              "containerOverrides": [{
+                "name": "crawler",
+                "environment": [{"name": "CRAWL_MODE", "value": "smoke"}]
+              }]
+            }' \
+            --query 'tasks[0].taskArn' \
+            --output text)
+
+          echo "task_arn=${TASK_ARN}" >> "$GITHUB_OUTPUT"
+          echo "smoke 테스트 태스크 시작: ${TASK_ARN}"
+
+      - name: smoke 테스트 종료 대기
+        env:
+          TASK_ARN: ${{ steps.smoke-test.outputs.task_arn }}
+        run: |
+          aws ecs wait tasks-stopped \
+            --cluster "${{ vars.CRAWLER_CLUSTER }}" \
+            --tasks "${TASK_ARN}"
+
+      - name: 종료 코드 확인
+        env:
+          TASK_ARN: ${{ steps.smoke-test.outputs.task_arn }}
+        run: |
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "${{ vars.CRAWLER_CLUSTER }}" \
+            --tasks "${TASK_ARN}" \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+
+          echo "컨테이너 종료 코드: ${EXIT_CODE}"
+
+          if [ "${EXIT_CODE}" != "0" ]; then
+            echo "::error::smoke 테스트 실패 (exit code ${EXIT_CODE}). CloudWatch Logs 확인 필요"
+            exit 1
+          fi
+
+      - name: Scheduled Task 갱신
+        if: success()
+        env:
+          TASK_DEF_ARN: ${{ steps.register-task-def.outputs.task_def_arn }}
+        run: |
+          aws events put-targets \
+            --rule "${{ vars.CRAWLER_SCHEDULE_RULE_NAME }}" \
+            --targets "[{
+              \"Id\": \"${{ vars.CRAWLER_SCHEDULE_TARGET_ID }}\",
+              \"Arn\": \"arn:aws:ecs:${{ env.AWS_REGION }}:${{ vars.AWS_ACCOUNT_ID }}:cluster/${{ vars.CRAWLER_CLUSTER }}\",
+              \"RoleArn\": \"${{ vars.CRAWLER_EVENTBRIDGE_ROLE_ARN }}\",
+              \"EcsParameters\": {
+                \"TaskDefinitionArn\": \"${TASK_DEF_ARN}\",
+                \"TaskCount\": 1,
+                \"LaunchType\": \"FARGATE\",
+                \"NetworkConfiguration\": {
+                  \"awsvpcConfiguration\": {
+                    \"Subnets\": [\"${{ vars.CRAWLER_SUBNET_ID }}\"],
+                    \"SecurityGroups\": [\"${{ vars.CRAWLER_SG_ID }}\"],
+                    \"AssignPublicIp\": \"ENABLED\"
+                  }
+                }
+              }
+            }]"
+
+      - name: 배포 결과 요약
+        if: always()
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "### 롤백 ${{ job.status }}: \`${{ inputs.image_tag }}\` (사유: ${{ inputs.reason }})" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### 배포 ${{ job.status }}: \`${{ steps.tag.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
 ```
 
 </details>
