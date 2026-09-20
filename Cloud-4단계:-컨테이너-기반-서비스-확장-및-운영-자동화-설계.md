@@ -784,6 +784,10 @@ Write = 26.2 - 5.0 + 0.09
 - 이를 기준으로 보면 v2에서는 최소 db.t3.medium이 필요하며, 최악 시나리오까지 고려하면 db.t3.large가 더 안정적이다.
 - 서비스 부하는 DAU 평균 세션 기준 write 비중이 약 74~80%로 높기 때문에, read replica만으로는 핵심 병목을 해결하기 어렵다. 따라서 추천 저장, 메시지 저장, 상품 갱신 등 write 경로의 쿼리 수를 줄이는 전략이 필요하다.
 
+</details>
+
+<details><summary><h2>2.2. 기존 Postgres(VectorDB) 한계</h2></summary>
+
 ## 2. PostgreSQL(pgvector) 한계 지점 분석
 
 ### 2-1. 분석 전제
@@ -1005,7 +1009,7 @@ Postgres DB를 분리한다. 단순히 1GB의 메모리로 16 QPS를 처리한�
 
 </details>
 
-<details><summary><h2>2.2. 기존 Backend 한계</h2></summary>
+<details><summary><h2>2.3. 기존 Backend 한계</h2></summary>
 <h4>1. 사양</h4>
 <ol>
 <li>2vCPU</li>
