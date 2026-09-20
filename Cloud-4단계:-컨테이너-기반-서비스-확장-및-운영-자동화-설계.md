@@ -117,6 +117,7 @@ https://www.opensend.com/post/new-vs-returning-visitors-statistics-ecommerce
 
 </details>
 
+---
 
 <details><summary><h2>2. 기존 인프라의 한계</h2></summary>
 <p>기존 인프라는 t3.medium 인스턴스를 사용하여 백엔드를 서빙하고 있다. 또한 최대 병목지점인 DB의 경우 db.t3.micro 를 사용하고 있다.</p>
@@ -1057,6 +1058,8 @@ PostgreSQL | 약 300MB
 
 </details>
 
+---
+
 <details><summary><h2>3. 인프라 확장 방향</h2></summary>
 
 <details><summary><h2>3.1. Application 인프라 확장 방향 </h2></summary>
@@ -1825,6 +1828,8 @@ LookDDak과 유사한 형태의 이커머스 기업들의 DB 인프라 확장 �
 
 </details>
 
+---
+
 <details><summary><h2>4. CI/CD </h2></summary>
 
 V2(DAU 20만)에서는 중단 배포시, 서비스 중단 타임에 따른 손실(구매율 저하)가 크므로, 가용성을 보장하고 계획된 다운타임을 제거하고 배포 시간대 제약을 줄이기 위해 무중단 배포를 선택한다.
@@ -2069,4 +2074,6 @@ API 서비스의 시작값은 다음과 같이 잡을 수 있다.
 **최종적으로는** `PR 검증 → 이미지 1회 빌드 → Staging 검증 → 운영 승인 → 마이그레이션 1회 → ECS 롤링 → Smoke Test·Alarm 감시 → 자동 롤백` 구조가 적합합니다.
 
 </details>
+
+---
 
