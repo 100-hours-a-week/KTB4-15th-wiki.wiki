@@ -1959,7 +1959,7 @@ DB 컬럼 삭제
 
 ### 4-1. 전체 흐름
 
-GitHub 저장소를 사용한다는 전제에서는 **GitHub Actions + ECR + ECS** 구성이 가장 단순하다.
+GitHub 저장소를 사용한다는 전제에서는 **GitHub Actions + ECR + ECS** 구성한다.
 
 ```
 Pull Request
