@@ -1061,7 +1061,7 @@ PostgreSQL | 약 300MB
 
 <details><summary><h2>3.1. Application 인프라 확장 방향 </h2></summary>
 
-<h2><strong>3.1.1. Scale-Out VS Scale-Up</strong></h2>
+<details><summary><h2><strong>3.1.1. Scale-Out VS Scale-Up</strong></h2></summary>
 
 
 #### 현재 서비스에서 중시해야할 점
@@ -1095,8 +1095,9 @@ Scale-Up(단일 인스턴스 사양 증대) 방식은 위 세 가지 요구사�
 **→ 따라서 Scale-Out 방식을 채택합니다.**
 
 Scale-Out은 인스턴스를 여러 대로 분산시켜 일부 장애 시에도 나머지가 트래픽을 흡수해 가용성을 확보하고, 오토스케일링으로 Peak/평시 트래픽 변화에 맞춰 인스턴스 수를 유동적으로 조절해 비용을 최적화하며, 수평 확장이 가능해 향후 지속적인 DAU 성장에도 대응할 수 있습니다.
+</details>
 
-## 3.1.2 컨테이너 관리 방법
+<details><summary><h2>3.1.2 컨테이너 관리 방법</h2></summary>
 
 <h4>1. 필요성</h4>
 <ul>
@@ -1157,7 +1158,9 @@ AWS 서비스 연동성 | 높음 (EC2/ALB/CloudWatch) | 매우 높음 (IAM, ALB,
 <li>오픈소스 생태계에서 활성화된 Helm, ArgoCD(GitOps), Prometheus Operator 등의 K8s 전용 도구들을 ECS 환경에서는 직접 사용할 수 없으며, AWS 전용 도구에 의존해야 한다.</li>
 </ul>
 
-<h2>3.1.3. 오토스케일링</h2>
+</details>
+
+<details><summary><h2>3.1.3. 오토스케일링</h2></summary>
 <h2><strong>1. 필요성</strong></h2>
 <ul>
 <li><strong>고정 사양 산정 시의 장애 리스크</strong>
@@ -1327,9 +1330,10 @@ AWS 서비스 연동성 | 높음 (EC2/ALB/CloudWatch) | 매우 높음 (IAM, ALB,
 <p>ECS 서비스를 ALB의 Target Group에 등록하면, Task가 새로 뜨거나 종료될 때 ECS가 자동으로 Target Group에 등록/해제한다. Scale-Out으로 Task가 늘어나는 즉시 ALB가 해당 Task를 트래픽 대상에 포함시키며, 별도의 수동 설정 갱신이 필요 없다.</p>
 <p><strong>Health Check가 ECS 스케줄러와 직결됨</strong></p>
 <p>ALB Target Group의 Health Check 실패가 ECS 스케줄러에 직접 전달되어, 비정상 Task를 자동으로 종료하고 새 Task로 교체한다. Nginx로 동일 기능을 구현하려면 별도의 헬스체크 로직과 ECS API 연동을 직접 구축해야 한다.</p>
-<!-- notionvc: 64573c06-d016-470f-b6b4-fa1c212cc3ca -->
 
-## 3.1.4. 메세지 큐 도입
+</details>
+
+<details><summary><h2>3.1.4. 메세지 큐 도입</h2></summary>
 
 #### 1. 필요성
 
@@ -1438,6 +1442,7 @@ FastAPI가 여러 인스턴스로 떠 있을 때, 어떤 인스턴스가 어떤 
 
 </details>
 
+</details>
 
 <details><summary><h2>3.2. DB 인프라 확장 방향</h2></summary>
 
