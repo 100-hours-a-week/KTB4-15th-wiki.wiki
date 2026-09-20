@@ -1165,7 +1165,179 @@ AWS 서비스 연동성 | 높음 (EC2/ALB/CloudWatch) | 매우 높음 (IAM, ALB,
 <li>오픈소스 생태계에서 활성화된 Helm, ArgoCD(GitOps), Prometheus Operator 등의 K8s 전용 도구들을 ECS 환경에서는 직접 사용할 수 없으며, AWS 전용 도구에 의존해야 한다.</li>
 </ul>
 
-## 3.1.3. 메세지 큐 도입
+<h2>3.1.3. 오토스케일링</h2>
+<h2><strong>1. 필요성</strong></h2>
+<ul>
+<li><strong>고정 사양 산정 시의 장애 리스크</strong>
+<ul>
+<li>피크 트래픽(Peak 672 RPS)에 맞춰 인프라 스펙을 고정할 경우, 이벤트나 마케팅 등으로 인한 예상치 못한 트래픽 스파이크 발생 시 CPU/메모리 임계치를 초과하여 서버 다운 및 서비스 중단으로 이어집니다.</li>
+</ul>
+</li>
+<li><strong>과도한 프로비저닝으로 인한 비용 낭비</strong>
+<ul>
+<li>돌발 트래픽을 방어하기 위해 인프라를 상시 대규모로 구축해 둘 경우, 트래픽이 적은 야간 및 평시 시간대에 유휴 자원이 발생하여 인프라 비용 효율성이 저하됩니다.</li>
+</ul>
+</li>
+<li><strong>결론</strong>
+<ul>
+<li>트래픽의 변동성에 유연하게 대응하기 위해 <strong>Auto Scaling을 도입</strong>합니다. 평시에는 최소한의 인스턴스로 비용을 최적화하고, 트래픽 증가 시 동적으로 자원을 확장하여 서비스 안정성과 비용 효율성을 동시에 확보합니다.</li>
+</ul>
+</li>
+</ul>
+<h2>2. Scale-out 프로비저닝 방법</h2>
+<h4>1. Fargate vs <strong>EC2 launch type</strong></h4>
+
+비교 항목 | Fargate | EC2 launch type
+-- | -- | --
+프로비저닝 속도 | 수십 초~1분대 (인스턴스 부팅 과정 없음) | 약 3~7분
+과금 단위 | 태스크 실행 시간만 | 인스턴스가 떠 있는 시간 전체
+동일 스펙 단가 | EC2 대비 20~30% 높음 | 기준가
+
+
+<ul>
+<li>인스턴스 부팅 과정이 없어 프로비저닝 시간이 EC2 대비 짧다.</li>
+<li>트래픽 진입 시점의 예측 오차와 무관하게, 항상 일관되게 빠르게 반응할 수 있어 점심/저녁 피크 모두에서 안전하다.</li>
+<li><strong>결론</strong>
+<ul>
+<li><strong>평상시 고정 baseline은 EC2로, 트래픽 증가에 따른 Scale-Out은 전량 Fargate로 처리하는 구조로 운영한다.</strong></li>
+</ul>
+</li>
+</ul>
+<h4>2. Scale-Out 기준</h4>
+<ol>
+<li><strong>Scheduled Scalling</strong></li>
+</ol>
+<ul>
+<li>특정 시각에 미리 정해둔 용량으로 자동 조정하는 방식.</li>
+<li>트래픽 패턴이 요일·시간대별로 반복되고 예측 가능할 때 유효하다. 예측이 실제 트래픽과 어긋나면(피크가 예상보다 일찍 오거나 크면) 대응이 늦어 장애로 이어질 수 있다</li>
+</ul>
+<ol>
+<li><strong>Target Tracking</strong></li>
+</ol>
+<ul>
+<li>특정 지표(예: CPU)가 목표값(예: 70%)을 유지하도록 AWS가 알아서 필요한 용량을 계산해서 조정하는 방식.</li>
+</ul>
+<ol>
+<li><strong>Scheduled Scalling + Target Tracking</strong></li>
+</ol>
+<ul>
+<li>룩딱은 점심, 저녁 피크 시간대가 대략적으로 존재한다. 그 시간대의 최소 용량 하한선을 Scheduled Scaling으로 미리 설정하고 Traget Tracking 으로 Scale-Out 하도록 결정한다.
+<ul>
+<li><strong>한계점</strong>
+<ul>
+<li>Scheduled Scaling으로 미리 올려둔 용량은, 예측한 피크가 실제로 안 오면 그대로 유휴 비용이 된다.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ol>
+<li><strong>결론</strong></li>
+</ol>
+<ul>
+<li>Scheduled Scaling은 예측 타이밍이 실제 트래픽과 정확히 맞아야만 효과가 있다. 따라서 초기에는 <strong>Target Tracking 방식으로 운영을 진행하며</strong> 스케일 아웃 속도가 트래픽 속도보다 떨어질 때 Schedule Scaling 방식을 고려해보도록 한다.</li>
+</ul>
+<h2>3. Target Tracking Scale-In-Out 기준</h2>
+<h2>1. Spring Boot</h2>
+<h4>1. 병목 지점</h4>
+<p>Spring Boot는 인증/인가, DB CRUD, FastAPI로의 요청 중계, 가상피팅 job 생성/상태 관리를 수행하는 오케스트레이션 계층이다.</p>
+<p>이 I/O 대기를 WebClient와 큐+webhook 구조로 스레드 점유에서 제거하면, 남는 부하는 순수 연산(JSON 파싱, ORM 매핑, Base64 디코딩)뿐이다.</p>
+<h4>2. 기준 지표 선정</h4>
+<p><strong>1. RAM</strong></p>
+<p>JVM(G1 GC)은 힙을 확장한 뒤 GC로 객체를 회수해도 그 크기를 OS에 즉시 반환하지 않는다.</p>
+<p><a href="https://openjdk.org/jeps/346">https://openjdk.org/jeps/346</a></p>
+<p><a href="https://simonis.github.io/Memory/Uncommit.html">https://simonis.github.io/Memory/Uncommit.html</a></p>
+<p>부하가 줄어도 메모리 그래프가 내려가지 않아 Scale-In 판단이 왜곡되므로 트리거로 사용하지 않는다.</p>
+<p><strong>2. ThreadPool 사용률</strong></p>
+<p>쓰레드 풀을 늘려도 개별 I/O 요청 자체는 빨라지지 않으며, 다운스트림(DB 커넥션 풀)이 이미 포화 상태라면 병목이 그쪽으로 옮겨갈 뿐 처리량이 늘지 않는다.</p>
+<p><a href="https://atlasofengineering.com/computer-engineering/connection-pool-saturation/">https://atlasofengineering.com/computer-engineering/connection-pool-saturation/</a></p>
+<p><strong>3. CPU</strong></p>
+<ul>
+<li>I/O 대기가 논블로킹·큐 구조로 제거되어 있어, 남은 부하가 전부 순수 연산이며 인스턴스 수에 비례해 분산된다.</li>
+<li>요청 종류와 무관하게 실제 소모된 연산량을 그대로 반영하므로 트래픽 구성 변화에 자동 대응한다.</li>
+</ul>
+<p><strong>→ CPU 사용량 지표를 기준으로 스케일아웃 한다. 실제 운영시 병목을 관측하고 재조정 한다.</strong></p>
+<h4>3. Scale-Out</h4>
+<ul>
+<li>목표값은 70%로 하고 실제 운영시 병목을 관측하고 조정 한다.</li>
+<li>Cooldown은 한 번 Scale-Out이 일어난 직후, 그 조정이 지표에 실제로 반영될 때까지 다음 스케일링 판단을 잠깐 쉬는 대기 시간을 뜻한다. 컨테이너 시작 시 워밍업 CPU 스파이크가 발생하는데 이를 트래픽으로 판단하지 않도록 3분으로 설정한다.</li>
+<li>CPU가 70%를 순간적으로 찍었다가 바로 내려가는 경우 (예: GC 일시 정지, 가상피팅 한두 건 몰림)의 경우를 대비하여 지속시간은 3분으로 설정한다.</li>
+</ul>
+<p><strong>Target :</strong> ECSServiceAverageCPUUtilization<br>
+<strong>목표값 :</strong> 70%<br>
+<strong>지속시간 :</strong> 3분<br>
+<strong>Cooldown :</strong> 3분</p>
+<h4><strong>4. Scale-In</strong></h4>
+<ul>
+<li>Target Tracking 기준 지표는 Scale-Out과 동일하게 CPU 사용량으로 하며, 값은 70%로 한다. Scale-Out과 다른 임계값을 쓰면 두 정책이 서로 다른 기준점을 놓고 경합해 예측하기 어려운 동작이 생기므로, 같은 목표값을 유지한다.</li>
+<li>지속시간은 15분으로 설정한다. Scale-Out(3분)보다 훨씬 길게 잡는 이유는 리스크가 비대칭이기 때문이다. Scale-Out을 놓치면 요청 실패·지연 폭증으로 직결되지만, Scale-In이 몇 분 늦어도 그 시간만큼 비용이 조금 더 나가는 정도다.</li>
+<li>Cooldown은 15분 이상으로 설정한다. 트래픽이 순간적으로 빠졌다가 금방 다시 몰리는 경우, Scale-In 직후 곧바로 Scale-Out이 재발동하면 컨테이너 종료, 재시작, 워밍업 비용이 반복된다. Cooldown을 길게 둬서 이런 쓰레싱을 방지한다.</li>
+</ul>
+<p><strong>Target :</strong> ECSServiceAverageCPUUtilization<br>
+<strong>목표값 :</strong> 70%<br>
+<strong>지속시간 : 15</strong>분<br>
+<strong>Cooldown : 15</strong>분</p>
+<h2>2. FastAPI</h2>
+<h4>병목 지점</h4>
+<p>Chat과 가상피팅이 같은 프로세스에서 도는데, 가상피팅은 이미지 파일 자체를 메모리에 들고 처리하는 게 결정적 차이다.</p>
+<p>큐에 쌓인 만큼 동시에 다 처리하던 기존 구조에서는, 가상피팅 요청이 몰리면 이미지 여러 장이 동시에 메모리에 얹히면서 Chat이 쓸 메모리까지 잠식한다. 최악의 경우 OOM으로 서비스 전체가 죽는다.</p>
+<h4>작업 큐(SQS) 제한</h4>
+<p>동시 처리 제한이 없다는 건, 큐에 100개가 쌓여있으면 100개를 한꺼번에 다 끌어다 처리한다. 그럼 이미지 100장이 동시에 서버 메모리에 적재되어 OOM이 발생한다. 따라서 SQS에 동시 처리 제한을 걸어둔다.</p>
+<pre><code>동시 처리 개수 = 5건 (실측 전 임시값, 보수적으로 시작)
+</code></pre>
+<p>정확한 상한은 이미지당 실제 메모리 사용량을 측정한 뒤 재산정하고, 운영하며 단계적으로 상향한다.</p>
+<h4>기준 지표 산정</h4>
+<p><strong>1. RAM</strong></p>
+<p>워커 프로세스는 각자 독립된 메모리 공간을 가지며, 워커 수가 늘어날수록 총 메모리 요구량도 그만큼 늘어난다. 하지만 이것은 부하에 따라 늘고 주는 지표가 아니라 워커 수라는 고정 설정에 종속된 값이라, Scale-Out/In 판단 지표로는 부적합하다.</p>
+<p><strong>2. CPU</strong></p>
+<p>크게 부하가 가는 작업은 이미지 처리(S3 다운로드 복호화, 멀티파트 인코딩, VTON API 호출 시 암호화 등)다. 다만 SQS/큐 쪽에 동시 처리 제한을 걸어뒀기 때문에, 큐에 몇 건이 쌓여 있든 실제로 CPU 연산이 발생하는 건 그 건수 뿐이다.</p>
+<p><strong>3. SQS</strong></p>
+<p>가상피팅 요청이 몰리는 동안 CPU는 계속 낮게 유지되어 오토스케일링이 필요없다고 판단하지만, 실제로는 큐에 작업이 계속 쌓이면서 사용자들이 오래 대기하는 상황이 생길 수 있다.</p>
+<p><strong>→ 따라서 큐의 깊이를 기준으로 오토스케일링을 진행한다</strong></p>
+<h4>Scale-Out</h4>
+<p><strong>Target :</strong> ApproximateNumberOfMessagesVisible<br>
+<strong>목표값 : 10건 이상<br>
+지속시간 : 3</strong>분<br>
+<strong>Cooldown : 3</strong>분</p>
+<h4>Scale-In</h4>
+<p><strong>Target :</strong> ApproximateNumberOfMessagesVisible<br>
+<strong>목표값 : 10건 미만<br>
+지속시간 : 15</strong>분<br>
+<strong>Cooldown : 15</strong>분</p>
+<h2>3. Next.js</h2>
+<h4>병목 지점</h4>
+<p><strong>SSR 렌더링은 순수 CPU 연산</strong>이다. Next.js는 React 컴포넌트 트리를 HTML로 변환하는 실제 계산을 서버에서 수행한다.</p>
+<h4>기준 지표 산정</h4>
+<p><strong>CPU</strong></p>
+<ul>
+<li>SSR 렌더링 자체가 CPU 연산이므로, 요청량 증가가 CPU 사용률에 직접 반영된다.</li>
+</ul>
+<h4>Scale-Out</h4>
+<p><strong>Target :</strong> ECSServiceAverageCPUUtilization<br>
+<strong>목표값 :</strong> 70%<br>
+<strong>지속시간 :</strong> 3분<br>
+<strong>Cooldown :</strong> 3분</p>
+<h4>Scale-In</h4>
+<p><strong>Target :</strong> ECSServiceAverageCPUUtilization<br>
+<strong>목표값 :</strong> 70%<br>
+<strong>지속시간 :</strong> 3분<br>
+<strong>Cooldown :</strong> 3분</p>
+<h2>4. 로드밸런서</h2>
+<h4>1. 기존</h4>
+<p>기존 v1 아키텍처는 EC2 위에서 Nginx를 리버스 프록시로 직접 운영했다. v2에서는 Spring/FastAPI/Next.js 세 서비스 모두 오토스케일링 되는 구조로 설계되어 있다.</p>
+<h4>2. Nginx를 유지할 경우의 문제</h4>
+<ul>
+<li>Nginx는 프록시할 대상을 설정 파일에 IP/포트로 고정해두는 구조다. Fargate Task는 뜰 때마다 새로운 IP를 할당받으므로, Task가 오토스케일링으로 증감할 때마다 Nginx 설정을 갱신하고 리로드해야 한다.</li>
+<li>Nginx 자체도 별도의 관리 대상이 된다.</li>
+</ul>
+<h4>3. ALB 전환</h4>
+<p><strong>ECS와의 연동성</strong></p>
+<p>ECS 서비스를 ALB의 Target Group에 등록하면, Task가 새로 뜨거나 종료될 때 ECS가 자동으로 Target Group에 등록/해제한다. Scale-Out으로 Task가 늘어나는 즉시 ALB가 해당 Task를 트래픽 대상에 포함시키며, 별도의 수동 설정 갱신이 필요 없다.</p>
+<p><strong>Health Check가 ECS 스케줄러와 직결됨</strong></p>
+<p>ALB Target Group의 Health Check 실패가 ECS 스케줄러에 직접 전달되어, 비정상 Task를 자동으로 종료하고 새 Task로 교체한다. Nginx로 동일 기능을 구현하려면 별도의 헬스체크 로직과 ECS API 연동을 직접 구축해야 한다.</p>
+<!-- notionvc: 64573c06-d016-470f-b6b4-fa1c212cc3ca -->
+
+## 3.1.4. 메세지 큐 도입
 
 #### 1. 필요성
 
