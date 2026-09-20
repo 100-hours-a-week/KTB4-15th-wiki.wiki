@@ -1321,559 +1321,380 @@ FastAPI가 여러 인스턴스로 떠 있을 때, 어떤 인스턴스가 어떤 
 
 <details><summary><h2>3.2. DB 인프라 확장 방향</h2></summary>
 
-# DB(RDS) 설계 검토
+## 3. Postgres DB 인프라 확장 방향
 
-## 1. V1 DB(RDS) 한계 지점 요약
+### 3-1. 분리 방식
 
-| 항목 | 한계 수치 | 근거 |
+| 방법 | 장점 | 단점 |
 | --- | --- | --- |
-| CPU QPS 최소치 | 280 QPS | 쿼리 실행 속도 1ms, Baseline CPU Performance 10.4% |
-| RAM QPS 최소치 | 200 QPS | 현재 RAM 용량으로는 최악의 상황 계산 결과 최소 커넥션 풀 13개이며, 200 QPS 초과 시 대기 지연 폭증으로 사용자 이탈률 증가 |
-| 주요 병목 원인 | 메모리 1GB | 세션 가용 메모리 250MB 제약으로 최대 커넥션이 13개로 제한됨 |
+| ECS에서 PostgreSQL 실행 | 현재 Docker 구조 재사용 | Task·볼륨·failover 관리가 복잡 |
+| 전용 EC2에 직접 설치 | 자유도가 높고 인스턴스 비용만 비교하면 저렴 | OS 패치, 백업, 장애 복구, 복제, 모니터링을 직접 담당 |
+| RDS for PostgreSQL | 백업·복구·모니터링·스토리지·Multi-AZ 관리, pgvector 지원 | EC2보다 비용이 높고 OS 접근 불가 |
+| Aurora PostgreSQL | 자동 확장과 높은 가용성 | 현재 5만 벡터·18 QPS에는 비용과 구조가 다소 과함 |
+| 별도 벡터 DB | 벡터 검색에 특화 | 상품 RDB와 분리되어 데이터 동기화 필요 |
 
-따라서 트래픽이 늘어나 DB가 먼저 다운되는 이유는 **세션 메모리 제약**일 가능성이 크다. 계산했던 V2 예상 QPS 1,634에 비해 약 12% 정도에 해당하는 수치이다.
+RDS가 제일 적합하다고 판단하다. 근거는 다음과 같다.
 
-## 2. 해결 방안 검토
+1. **RDS PostgreSQL은 pgvector와 HNSW를 공식 지원**
+    
+    SQL과 데이터 모델을 크게 바꾸지 않고 이전 가능하다.
+    
+    https://aws.amazon.com/ko/rds/postgresql/
+    
 
-### 2-1. Primary + Standby, Multi-AZ
+1. **운영 인력이 적은 상황에 부합**
+    
+    RDS는 자동 백업과 특정 시점 복구를 제공하고, 필요하면 Multi-AZ 장애 조치도 적용할 수 있다.
+    
+    https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ManagingAutomatedBackups.html
+    
+    https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html
+    
 
-LookDDak은 쓰기 비중이 높다. 쓰기 비중이 67%이므로 Read Replica만으로 병목 해결이 어려운 구조다.
+V2에서는 애플리케이션이 ECS Task 단위로 생성·교체·확장된다. PostgreSQL을 같은 ECS 환경에서 운영하면 앱 배포와 DB 생명주기가 결합되고, 영구 볼륨과 장애 복구를 직접 관리해야 한다.
 
-#### 2-1-1. 가용성
+RDS PostgreSQL을 선택하면 현재 PostgreSQL과 pgvector 구조를 유지하면서 다음 운영 기능을 AWS에 맡길 수 있다.
 
-DAU 20만 명인 현재 서비스에서 Peak Time 기준 초당 이용자 16.2명, 구매율 2%로 가정하면([참고](https://brunch.co.kr/@mobiinside/3526)), 서비스가 1분간 멈출 경우 약 20건의 상품 판매 기회가 즉시 손실된다.
+- 자동 백업과 특정 시점 복구
+- DB 모니터링
+- 스토리지 확장
+- 인스턴스 클래스 변경
+- 필요 시 Multi-AZ 전환
+- pgvector와 HNSW 사용
 
-16.2명×0.02×60s ≈ 19.4→약 20건/분 
+Aurora는 Aurora는 데이터를 3개 AZ에 분산해 6개 복사본으로 저장합니다. 저장 공간도 자동으로 증가한다.
 
-즉, 장애 1분 = 매출 20건 손실이라는 직접적 비용이 발생하므로, 서비스의 고가용성이 핵심 요구사항이 
+https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Overview.StorageReliability.html
 
-따라서 장애 대응 및 유지보수 리스크 감지를 목적으로 Multi-AZ 도입 필요성이 있다. 이 구조에서는 Standby가 필요하다.
+제외 이유는 다음과 같다.
 
-- Single-AZ DB는 장애가 났을 때 넘겨받을 대상 자체가 존재하지 않는다.
-- 트래픽 대응을 Scale-up만으로 한다면 다운타임이 발생한다.
+1. 더 강력한 데이터 복제 모델과 빠른 장애 복구 메커니즘을 제공하지만, DB 부하가 짧은 시간에 크게 변하는 형태에 적합 — 현재 부하는 수십 배로 변하는 구조는 아님(고정 형태의 RDS 적합)
+2. 시간대마다 부하 차이가 매우 큰 구조는 아님
 
-커머스 서비스이므로 가장 중요시하는 부분을 **가용성**으로 둔다.
+현재는 Aurora의 자동 확장과 고가용성에 비용을 지불해도 사용하는 기능이 적기 때문에 일반 RDS PostgreSQL이 더 적합하다.
 
-#### 2-1-2. 확장성
+### 3-2. RDS spec
 
-Multi-AZ에서는 다음과 같은 구조가 가능하다.
-
-```text
-Primary DB: 실제 읽기/쓰기 처리
-Standby DB: Primary 데이터를 동기 복제받으며 대기
-```
-
-변경 시 흐름은 다음과 같다.
-
-1. Standby 쪽에 먼저 변경 또는 패치를 적용한다.
-2. Standby가 준비된다.
-3. AWS가 failover를 수행한다.
-4. 기존 Standby가 새 Primary가 된다.
-5. 기존 Primary는 이후 Standby 역할로 재구성된다.
-
-DB 증설 시 인스턴스 스케일링 및 OS 패치를 Standby에 먼저 적용한 뒤 자동 failover하므로, 영향은 failover 시간으로 한정된다.
-
-#### 2-1-3. 단점
-
-- **Primary DB 성능 scale-up이 필요하다.** *v1 기준 db.t3.micro
-  - Standby는 쓰기 트래픽을 나눠 받을 수 없다. 쓰기 성능은 Primary 한 대의 성능이 중요하다.
-- 비용은 2배에 가까워지지만 성능은 그대로다. 즉, 가용성을 위한 비용이다.
-- 동기 복제 때문에 쓰기가 Single-AZ보다 약간 느릴 수 있으므로, 개발 시 실측이 필요하다.
-  - Primary에서 Standby로 내용을 복제하는 시간이 필요하다.
-- Failover에 60~120초 정도 소요된다.
-
-참고 자료: <https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZSingleStandby.html>
-
-### 2-1-i. Primary DB Spec: Memory
-
-V1 기준 DB의 **세션 메모리 제약**이 가장 우선적으로 해결해야 하는 병목 지점이다.
-
-- V2 목표 DB QPS는 1,634 QPS다.
-- 평균 쿼리 처리 시간은 50ms다.
-
-```text
-1초 / 50ms = 20 QPS
-
-1,692 QPS / 20 QPS
-= 약 84.6개
-```
-
-따라서 대략 85개 정도의 커넥션 수가 필요하다.
-
-Multi-AZ 도입 시 동기 복제로 인한 쓰기 지연이 발생할 수 있다. 평균 쿼리 처리 시간이 50ms에서 60ms로 증가한다면 필요한 커넥션 수는 다음과 같이 증가한다.
-
-```text
-1,692 * 0.06
-= 약 102개
-```
-
-`db.t3.medium`으로 scale-up할 경우, 다음과 같이 메모리를 분배한다고 가정한다.
-
-```text
-전체 메모리: 4,096MB
-고정 오버헤드: 250MB
-버퍼 풀, 즉 RAM caching 공간: 2,048MB
-기타 글로벌 메모리 및 안전 여유: 200MB
-
-4,096 - 250 - 2,048 - 200
-= 1,598MB
-```
-
-참고 자료: <https://dev.mysql.com/doc/refman/8.4/en/innodb-dedicated-server.html>
-
-1~4GiB RAM 구간에서는 공식 권장 버퍼 풀이 50%다.
-
-#### 세션 1개 최악 메모리 가정
-
-기존의 18MB 계산은 `MySQL 5.x/MEMORY` 임시 테이블식 계산에 가깝다.
-
-`MySQL 8.4` 기준의 계산은 전역 RAM 한도 1GB를 먼저 잡고, 세션별로는 thread-local block, sort/join/base 메모리만 잡는 방식으로 계산한다.
-
-참고 자료:
-
-- <https://dev.mysql.com/doc/refman/8.0/en/internal-temporary-tables.html>
-- <https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html>
-
-공식 문서 기준 `TempTable` 엔진은 `temptable_max_ram`이라는 **전역 메모리 한도**를 가진다. MySQL 8.4에서는 서버 메모리의 3%, 최소 1GiB, 최대 4GiB를 기준으로 하므로 1GiB로 잡는다.
-
-```text
-기존 단순 CRUD: 1.39MB
-  - thread_stack
-  - 네트워크 버퍼
-  - 읽기 버퍼
-
-sort_buffer_size, 정렬: 0.25MB
-join_buffer_size * 2, 조인 2개: 0.50MB
-TempTable 스레드 블록: 1.00MB
-
-합계: 약 3.14MB
-```
-
-```text
-1,598 - 1,024, 공용 임시 테이블
-= 574MB
-
-574 / 3.14MB
-= 약 182개
-```
-
-필요량 85개 대비 약 2.1배이므로, `db.t3.medium`을 여유를 가지는 **이론적 최소 하한 스펙**으로 잡는다.
-
-### 2-1-ii. Primary DB Spec: CPU
-
-`db.t3.medium`은 vCPU 2개를 가진다. 따라서 1초에 사용할 수 있는 CPU 시간은 최대 2,000ms다.
-
-1,692 QPS를 버티기 위한 쿼리 1개당 평균 CPU 시간 계산은 다음과 같다.
-
-| 쿼리당 평균 CPU 시간 | 1초에 필요한 CPU | vCPU 2개 중 사용률 | 판정 |
+| 계열 | 대표 사양 | CPU 특성 | 적합한 상황 |
 | --- | --- | --- | --- |
-| 0.25ms | 423ms | 약 21% | 기준선 수준 |
-| 0.5ms | 846ms | 약 42% | 여유 있음 |
-| 1.0ms | 1,692ms | 약 85% | 한계 근처, 대기 급증 위험 |
-| 1.2ms | 2,030ms | 100% 초과 | 불가능 |
+| `t` | small 2GB, medium 4GB | 버스터블 | 평균 부하는 낮고 일시적 피크가 있음 |
+| `m` | large 2 vCPU / 8GB | 지속 성능 | CPU와 메모리를 꾸준히 사용 |
+| `r` | large 2 vCPU / 16GB | 메모리 최적화 | 데이터·인덱스가 수 GB 이상 |
+| `c6gd` | large 2 vCPU / 4GB | 컴퓨팅 최적화 | 지속적인 고CPU 연산 |
 
-쿼리당 평균 CPU 시간이 1.0ms라고 해도 85%의 위험한 사용률을 보인다. 이 구간부터는 CPU가 문제가 되는 상황이다.
+현재 lookddak postgres의 특징은 다음과 같다.
 
-다만 T 계열 인스턴스는 기준선을 넘어도 즉시 느려지는 것이 아니라, **24시간 평균**이 기준선을 넘을 때 초과분이 과금되는 형식이다. 초과 요금은 vCPU-hour당 `$0.075`다.
-
-피크 4시간은 85%, 나머지 20시간은 10%라고 가정하면 24시간 평균은 22.5%다. 기준선을 2.5%p 넘으므로 하루 약 1.2 vCPU-hour, 월 약 `$2.7` 수준으로 예상한다.
-
-```text
-피크 QPS: 1,692
-피크는 평소의 5배
-
-1,692 / 5
-= 338 QPS
-
-db.t3.medium = vCPU 2개
-baseline CPU = vCPU당 20%
-
-피크:
-1,692 QPS * 1ms
-= 1,692ms CPU/sec
-
-vCPU 2개 총량 2,000ms 중 1,692ms 사용
-= 약 85%
-
-비피크:
-338 QPS * 1ms
-= 338ms CPU/sec
-
-vCPU 2개 총량 2,000ms 중 338ms 사용
-= 약 17%
-
-피크 4시간: 85%
-비피크 20시간: 17%
-
-(85 * 4 + 17 * 20) / 24
-= 약 28%
+```
+상품 테이블: 약 323MB
+HNSW 인덱스: 약 500MB
+디스크상 총크기: 약 823MB 이상
+피크 검색: 18 QPS
+갱신 요청: 약 13.9건/초
 ```
 
-T3 CPU credit 초과 비용 자체는 크지 않을 것으로 예상한다. 다만 peak 시간 CPU가 80% 이상 올라가면 **응답 시간이 급격히 튈 수 있다.**
+서비스 트래픽 분석 상, 직장인의 점심 시간 및 퇴근 시간대에 트래픽이 몰릴 것으로 예상되기 때문에 일시적 peak가 있는 트래픽이 주될 것으로 예상된다. 하루 종일 CPU를 지속적으로 사용하는 것이 명확히 확인되지 않는 상황이므로 처음부터 비싼 M·R 계열을 선택할 근거가 부족하다. 짧은 피크를 처리하면서 비용이 낮은 `t4g`가 현재는 가장 합리적이라고 판단했다.
 
-#### CPU 개수를 올려야 하는가
+다만 CPU 사용이 기준선을 계속 넘고 크레딧 추가 과금이 발생한다면 `m` 계열로 변경한다.
 
-예산 안에서 Multi-AZ를 유지한다면, 살 수 있는 최대 vCPU는 2개급이 한계다. 따라서 다음 두 가지 방향을 검토한다.
+시작 spec은 `t4g.small` 로 한다.
 
-##### 1. 같은 돈으로 더 실속 있는 CPU를 고른다: Graviton
+상품 테이블 약 323MB, HNSW 인덱스 약 500MB, 총 약 800MB정도의 메모리가 예상되므로 2GB의 메모리는 적절할 것으로 판단된다.
 
-`db.t3.medium`에서 `db.t4g.medium`으로 변경하는 방안을 검토한다.
-
-더 실속 있는 CPU 후보는 **`db.t4g.medium`**이다.
-
-```text
-db.t3.medium
-- Core Count: 1
-- vCPU: 2
-- Memory: 4GiB
-- Processor: Intel Xeon
-
-db.t4g.medium
-- vCPU: 2
-- Memory: 4GiB
-- Processor: AWS Graviton2, Arm Neoverse cores
+```
+2GB 메모리
+├─ shared_buffers
+├─ OS 페이지 캐시
+├─ PostgreSQL 백엔드 프로세스
+├─ 연결별 쿼리 메모리
+├─ autovacuum
+├─ WAL 관련 메모리
+└─ RDS 관리·OS 예약 메모리
 ```
 
-- `db.t3.medium`은 물리 코어 1개를 하이퍼스레딩으로 2 vCPU, 즉 논리 스레드 2개처럼 쓰는 구조에 가깝다.
-- `db.t4g.medium`은 멀티스레딩을 사용하지 않으므로 병렬 처리 측면에서 더 안정적인 처리 성능을 기대할 수 있다. 이 경우 물리 코어 2개로 볼 수 있다.
+다만 t4g.small 생성후, 50,000개 상품 적재 및 HNSW 생성 후 검색 18QPS, 크롤러 혼합 부하 테스트 시행 후 부족하면 medium으로 변경한다.
 
-참고 자료: <https://aws.amazon.com/ko/ec2/instance-types/t4/>
-AWS는 T4g가 T3보다 최대 40% 더 좋은 성능을 낸다고 설명한다.
+### 3-3. 확장성
 
-Graviton은 AWS가 직접 설계한 서버용 CPU다.
-```text
-Intel / AMD CPU: x86 계열
-AWS Graviton CPU: ARM 계열
+Lookddak 서비스의 경우 커머스의 성격을 띄기 때문에 장애 시 구매 전환율의 저하로 이어져 손실이 발생하기에, 가용성이 중요하다고 판단해 다음 세 가지를 고려했다. postgres는 50,000개의 상품이 저장되는 상품 추천용 vector DB이므로 대부분이 read 작업이므로 replica를 함께 고려한다.
 
-db.t3.medium:
-Intel x86 CPU 기반
+1. Multi-AZ
+2. Read Rpelica
+3. Single-AZ
 
-db.t4g.medium:
-AWS Graviton2 ARM CPU 기반
-```
-
-RDS MySQL 접속 시 애플리케이션은 네트워크로 MySQL에 접속하므로, 별도로 애플리케이션 코드에 영향은 없을 것으로 본다.
-
-##### 2. DB가 해야 할 일 자체를 줄인다
-
-쿼리 수 자체를 줄이는 방향을 검토한다.
-
-- 쿼리 왕복 줄이기
-- 찜 개수 및 조회수 배치 처리
-- 자주 읽는 데이터는 앱, 즉 EC2 메모리 캐시에 저장
-
-### 2-1-iii. 비용 구조 분석
-
-| 구성 | 월 추정 | 예산 30만원 대비 |
-| --- | --- | --- |
-| `db.t3.medium` Single-AZ | 약 10.2만원 | 34% |
-| `db.t3.medium` Multi-AZ | 약 20.3만원 | 68% |
-| `db.m5.large` Single-AZ | 약 23.1만원 | 77% |
-| `db.m5.large` Multi-AZ | 약 46.2만원 | 예산 초과 |
-| RDS Proxy, vCPU 2개 | 약 2.9만원 추가 | +10% |
-
-비용이 꽤 큰 편이므로 감당 가능한지 검토해야 한다.
-
-- ECS 비용도 함께 고려해야 한다.
-- 2차 배포가 10월 중순에서 말 정도라면 한 달 정도만 켜놓는 것으로 볼 수 있으므로 감당 가능할 수 있다.
-  - 9월부터 11월 17일까지 총 90만원이라고 가정한다.
-  - V2 배포일이 10월 23일이라면 실제 사용 기간은 한 달이 되지 않는다.
-  - V1에서 비용을 아낀다면 월 10만원 예상 기준으로 총 90만원 중 약 70~80만원을 사용할 수 있다.
-
-| 인스턴스 | 배포 방식 | 시간당 | 월 컴퓨트 |
+|  | Single-AZ | Read Replica | Multi-AZ |
 | --- | --- | --- | --- |
-| `db.t3.medium` | Single-AZ | `$0.104/h` | `$75.92/mo` |
-| `db.t4g.medium` | Single-AZ | `$0.102/h` | `$74.46/mo` |
-| `db.t3.medium` | Multi-AZ, Primary + Standby | `$0.208/h` | `$151.84/mo` |
-| `db.t4g.medium` | Multi-AZ, Primary + Standby | `$0.203/h` | `$148.19/mo` |
+| 피크 18 QPS 처리 | 가능 | 가능 | 가능 |
+| working set 823MB 캐시 | 2GB 인스턴스로 충분 | 동일 | 동일 |
+| 평소 검색 지연 | 동일 | 동일(약간 유리) | **동일** |
+- Multi-AZ는 더 나은 성능을 제공하지는 않음
+- Read replica는 읽기를 분산하지만, 18 QPS에서는 굳이 나눌 필요 없음
 
-### 2-2. Multi-AZ DB Cluster
+5만 벡터와 피크 18 QPS는 단일 `db.t4g.small`에서 처리할 가능성이 높다고 보인다. 다만 HNSW 검색과 크롤러 갱신을 동시에 실행하는 부하 테스트의 필요성은 있어 보인다.
 
-Multi-AZ DB Cluster는 다음과 같은 구조다.
+**샤딩은 제외했다.**
 
-```text
-AZ-1: Writer DB
-- 쓰기 처리
-- 읽기도 가능
+- 벡터 개수 50,000 — 샤딩을 도입하기에는 수치가 작음
+- HNSW가 단일 인스턴스 메모리·스토리지에 충분히 들어갈 것으로 판단
+- 주로 read 작업이 대부분
 
-AZ-2: Reader DB
-- 읽기 처리 가능
-- 장애 시 Writer 후보
+현재로서 샤딩을 적용하면 성능 이득보다 라우팅·장애·마이그레이션·백업 복잡성이 더 커질 것이라고 판단했다.
 
-AZ-3: Reader DB
-- 읽기 처리 가능
-- 장애 시 Writer 후보
+PostgreSQL은 Single-AZ로 운영한다. 근거는 비용이 아니라 **장애 영향 범위**다. 
+
+- **상품 스냅샷이 MySQL에 남아 있어 Postgres 장애 시에도 인기 상품 기반 추천으로 우회할 수 있음**
+    
+    — 이 DB의 장애는 전체 서비스 중단이 아니라 추천 품질 저하로 한정됨
+    
+- 5만 건의 데이터 갱신(UPDATE) 작업은 한 시간 정도에 분산한다면 초당 약 14건 — 검색 18 QPS와 합쳐도 단일 Postgres가 처리할 가능성이 높아보임
+    - 변경된 상품만 UPDATE
+    - 크롤러 한 시간 이상에 걸쳐 분산, 검색 peak 시간과 겹치지 않게 설정
+- 인스턴스 클래스 변경과 패치 작업에서는 Single-AZ 다운타임이 발생하므로 트래픽이 적은 시간대에 수행
+- 추천 중단이 핵심 흐름 장애로 이어지는 시점(fallback 미구현, RTO 요구 강화)에는 Multi-AZ로 전환 고려
+
+**최종 구조**
+
+```
+                   ┌─ 정상 ─→ RDS PostgreSQL
+ECS FastAPI Task ──┤           + pgvector
+                   │           + HNSW
+                   │
+                   └─ 장애 ─→ MySQL 최근 추천 결과
+                               또는 인기 상품
+
+EventBridge Scheduler
+        ↓
+ECS 크롤러 Task 1개
+        ↓
+RDS PostgreSQL Primary
 ```
 
-평소에도 read traffic을 받는 Reader 2대가 더 있다.
+**현재 수치만으로 Read Replica나 Multi-AZ가 필수인 것은 아니라고 판단했다.** 다만 `db.t4g.small`도 처리 가능하다고 확정된 사양이 아니라 검증 후보이다.
 
-장애 시 흐름은 다음과 같다.
+ V2 초기에는 Single-AZ와 자동 fallback으로 서비스 가용성을 확보하고, 혼합 부하 테스트와 장애 테스트 결과에 따라 `medium`, `m` 계열, Multi-AZ를 각각 독립적으로 결정한다.
 
-1. Writer 장애가 발생한다.
-2. Reader 2대 중 더 적절한 1대가 새 Writer로 승격된다.
-3. Writer endpoint가 새 Writer를 가리킨다.
-4. 나머지 Reader는 계속 읽기 처리를 수행한다.
+Multi-AZ는 다음 중 하나가 확정되면 적용한다.
 
-참고 자료: <https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html>
+- PostgreSQL 장애가 상품 조회나 구매 기능까지 중단시킨다.
+- 이전 추천 결과로 대체하는 방식이 정상적으로 작동하지 않는다
+- 장애 테스트에서 Single-AZ 복구 시간이 서비스 목표를 초과한다.
+- fallback 적용 시 구매 전환율 손실이 Multi-AZ 추가 비용보다 커진다.
 
-#### 장점
+### 3-4. 확장 단계 및 전환 기준
 
-- Failover가 보통 35초 미만이다.
-- Multi-AZ DB instance는 보통 60~120초가 소요된다.
-
-참고 자료: <https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts-failover.html>
-
-#### 단점
-
-- 비용이 크다.
-- 3대가 각각 다른 AZ로 떠야 한다.
-- **쓰기 DB가 여러 대인 구조는 아니다.**
-  - LookDDak은 쓰기 비율이 높으므로, Multi-AZ DB Cluster의 읽기 확장 효과는 제한적일 수 있다.
-
-어느 정도의 장애가 발생할지 예상하지 못하는 상황에서, failover 시간 단축과 read 장점을 위해 이 구조를 선택할 근거는 약할 수 있다.
-
-가장 큰 미도입 이유는 **비용 문제**다.
-
-| 구성 | 인스턴스 | 시간당 컴퓨트 | 월 컴퓨트 | gp3 스토리지 | 100GB 기준 월 합계 |
-| --- | --- | --- | --- | --- | --- |
-| Multi-AZ DB instance, Primary + Standby | `db.t3.medium` | `$0.208/h` | `$151.84` | `$0.262/GB-month` | `$178.04` |
-| Multi-AZ DB cluster, Writer + Reader 2대 | `db.m6gd.large` | `$0.783/h` | `$571.59` | `$0.393/GB-month` | `$610.89` |
-
-## 3. Read Replica, 샤딩, 파티셔닝 미도입 근거
-
-Read Replica, 샤딩, 파티셔닝을 현재 도입하지 않는 근거는 다음과 같다.
-
-1. 서비스 병목이 쓰기 위주의 CPU에 있고, 각 도구가 풀어주는 문제가 현재 병목과 다르다.
-2. 예산 문제가 있다.
-3. 도입 비용은 확실하지만, 효과는 검증되지 않았다.
-
-### 3-1. Read Replica
-
-- 현재 서비스 기준 읽기는 33%다.
-- 읽기 요청을 전부 Replica로 넘겨도 Primary 부하는 최대 3분의 1만 줄어든다.
-- 비동기로 인한 지연 발생 확률이 크다.
-- 복사본이 Primary보다 늦을 수 있어, 채팅처럼 "방금 쓴 것을 바로 읽는" 기능에서 메시지가 안 보이는 문제가 생길 가능성이 있다.
-
-### 3-2. Sharding
-
-Primary-Standby 구조를 메인으로 가져가는 상황에서 샤딩을 적용하면, 샤드마다 Standby를 적용해야 한다. 이 경우 비용을 감당하기 어렵다.
-
-### 3-3. Partitioning
-
-Partitioning은 Primary의 쓰기 처리량을 직접 늘리는 해결책은 아니므로 현재 1차 대응은 아니다.
-
-다만 `chat_message`처럼 대용량 누적 테이블에서 시간 범위 조회 및 보관 정책이 명확해지면 검토할 수 있다.
-
-## 4. Cache 전략
-
-피크 1,692 QPS 중 읽기 33%는 약 558 QPS다.
-
-```text
-피크 1,692 QPS 중 읽기 33%
-= 약 558 QPS
-
-쿼리당 CPU 0.7ms 가정 시:
-전체 DB CPU = 1,692 * 0.7ms = 1,184ms/s
-vCPU 2개 중 59%
-
-읽기 몫 = 558 * 0.7ms = 391ms/s
-vCPU 2개 중 19.5%p
-
-캐시가 읽기의 70%를 흡수한다면:
-절감 = 391 * 0.7 = 274ms/s
-약 14%p 절감
-
-DB CPU 59%에서 약 45%로 감소
-```
-
-쿼리당 CPU를 조금 늘린다고 해도, 캐시로 인한 효과는 **14%p~20%p**로 예상한다.
-
-캐시는 의미가 없지 않지만, 지금 당장 비용을 지불하며 도입할 근거는 부족하다. 따라서 명확한 도입 트리거를 설정한다.
-
-### 4-1. CloudFront Caching
-
-랭킹처럼 모든 사용자에게 같은 결과를 보여주는 API는 DB까지 매번 가지 않고, CloudFront가 응답을 잠깐 저장해 두었다가 대신 응답하도록 한다.
-
-요청 흐름은 다음과 같다.
-
-```text
-1. 사용자가 요청한다.
-2. CloudFront가 요청을 받는다.
-3. 캐시에 랭킹 응답이 있으면 바로 응답한다.
-4. 캐시에 없으면 ALB, EC2, Spring으로 요청이 전달된다.
-5. Spring이 DB를 조회한다.
-6. 응답을 CloudFront가 TTL 동안 저장한다.
-```
-
-예시는 다음과 같다.
-
-```text
-첫 번째 요청:
-CloudFront MISS
-ALB, EC2, Spring을 거쳐 DB 조회
-
-그 다음 60초 동안 같은 요청:
-CloudFront HIT
-DB에 접근하지 않음
-```
-
-참고 자료:
-
-- <https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CachePolicy.html>
-- <https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cache-key-understand-cache-policy.html>
-
-CloudFront Caching의 특징은 다음과 같다.
-
-- Redis와 다르게 ALB/EC2 부하를 줄일 수 있다.
-- GET 응답에 유리하다.
-
-### 4-2. 개인화 데이터 캐시
-
-현재 서비스의 페르소나는 **필요할 때만 들어오는 목적형 사용자**다.
-
-대부분의 사용자가 둘러보지 않는 재방문 간격이 긴 사용자일 것으로 예상한다.
-
-따라서 개인화 데이터 캐시가 유의미해지는 상황은 많지 않을 것으로 예상한다.
-
-```text
-전역 데이터, 예: 랭킹 및 상품
-= CloudFront, 공용 캐시
-
-짧은 반복 조회
-= 앱 메모리 캐시, 보조
-
-개인화 데이터
-= 캐시하지 않음, 적중률 낮음 및 정합성 위험
-```
-
-## 5. DB 장애 대응 방식
-
-### 5-1. 장애 판단
-
-Failover의 판단은 AWS에서 시행한다. RDS event 발생 시 Discord 알림 webhook을 설정하는 방향으로 검토한다.
-
-Failover가 아닌 장애 판단의 지표는 **기능이 정상적으로 쓰이고 있는지**와 **DB가 포화되기 직전인지**를 기준으로 확인한다.
-
-참고 자료: <https://docs.aws.amazon.com/wellarchitected/2023-10-03/framework/rel_withstand_component_failures_monitoring_health.html>
-
-장애 판단에서는 다음 원칙을 우선한다.
-
-> 기술 지표보다 사용자 경험 지표를 우선적으로 확인해 장애를 판단한다.
-
-#### 5-1-1. 사용자 체감 지표
-
-| 지표 | 이유 |
-| --- | --- |
-| API p95/p99 응답 시간 | 사용자가 느리다고 느끼는지 확인 |
-| 5xx 에러율 | 실제 실패 발생 여부 |
-| VTON 작업 실패율 | 외부 API 장애나 처리 실패 조기 감지 |
-| `PROCESSING` 상태 5분 이상 체류 건수 | 고아 작업/처리 병목 감지 |
-| 채팅 메시지 전송 실패율 | 핵심 기능 write 실패 감지 |
-| 찜 추가 실패율 | DB write/unique/lock 문제 감지 |
-| 구매 링크 클릭 수 급감 | 비즈니스 피해 직접 감지 |
-
-#### 5-1-2. API/ALB 지표
-
-| 지표 | 경고 | 심각 |
+| 단계 | 구성 | 다음 단계 전환 기준 |
 | --- | --- | --- |
-| `TargetResponseTime p95` | 평소 대비 2배 | 평소 대비 4배 또는 1초 이상 |
-| `HTTPCode_Target_5XX_Count` | 5분 연속 증가 | 에러율 1~5% 이상 |
+| 1단계 | `db.t4g.small` | 혼합 테스트 기준 미달 |
+| 2단계 | `db.t4g.medium` | 메모리·디스크 읽기가 병목일 때 |
+| 3단계 | `m` 계열 | CPU 크레딧이 반복적으로 소진되거나 지속 CPU 부하 발생 |
+| 4단계 | Read Replica | 인스턴스 상향 후에도 읽기 부하 때문에 검색 SLO 미달 |
+| 5단계 | 파티셔닝·샤딩 | 단일 Primary와 Replica로 처리할 수 없는 데이터 규모 도달 |
 
-Peak time인 11:30~13:30 및 18:00~20:00에는 별도의 기준을 잡아서 확인한다.
+### 3-5. 백업 및 복구 — S3
 
-#### 5-1-3. DB 포화 지표
+RDS PostgreSQL의 운영 데이터와 백업 데이터는 다음과 같이 구분된다.
 
-CloudWatch의 다음 지표를 확인한다.
-
-- `CPUUtilization`
-- `DatabaseConnections`
-- `FreeableMemory`
-- `FreeStorageSpace`
-- `ReadLatency`
-- `WriteLatency`
-- `ReadIOPS`
-- `WriteIOPS`
-
-참고 자료: <https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/metrics-reference.html>
-
-지표별 임계값은 별도로 설정한다.
-
-#### 5-1-4. MySQL 내부 원인 지표
-
-- 느린 쿼리
-- 실행 중인 thread 수
-- 느린 SQL query 색출
-
-### 5-2. Switch Over
-
-Switch over는 의도적으로 DB 역할 전환을 해야 하는 상황을 의미한다.
-
-수동 switch over는 성능 저하를 해결하기 위한 수단이 아니라, **운영 작업이나 복구 훈련을 위한 통제된 전환 수단**으로 사용한다.
-
-#### 5-2-1. 자동 Failover 하는 경우
-
-| 상황 | 처리 |
-| --- | --- |
-| Primary DB 인스턴스 장애 | AWS 자동 failover |
-| Primary AZ 장애 | AWS 자동 failover |
-| 스토리지 장애 | AWS 자동 failover |
-| 일부 OS 패치/유지보수 | AWS 관리 |
-| 인스턴스 클래스 변경 중 전환 | AWS 관리 |
-
-위와 같은 event 발생 시 Discord 알림을 송신하고, 팀 단위로 확인한 뒤 기록을 작성한다.
-
-#### 5-2-2. 수동 Switch Over를 하지 않는 경우
-
-| 증상 | 이유 | 대응 |
-| --- | --- | --- |
-| CPU 85~90% 이상 | 새 Primary도 같은 쿼리를 받으면 다시 느려짐 | 문제 SQL 확인, 쿼리 최적화 검토 |
-| DBLoad 증가 | 처리할 일이 많다는 뜻 | 쿼리 최적화, 캐시, 트래픽 제한 |
-| 커넥션 고갈 | 앱 커넥션 풀이 원인일 가능성 확인 | 풀 크기 축소, RDS Proxy 검토 |
-| 느린 쿼리 증가 | 원인이 데이터/쿼리에 있음 | 인덱스/쿼리 수정 |
-| VTON/LLM 실패 | 외부 API 문제일 수 있음 | 재시도, fallback, rate limit |
-| 랭킹/검색 느림 | 쿼리 구조 문제 | 캐시 TTL 연장, 기능 임시 제한 |
-
-#### 5-2-3. 수동 Switch Over를 하는 경우
-
-| 경우 | 목적 | 조건 |
-| --- | --- | --- |
-| 정기 failover 테스트 | 실제 복구 시간 측정 | 저트래픽 시간대 |
-| 인프라 변경 리허설 | 운영 절차 검증 | 롤백 계획 준비 |
-| Primary 상태 이상 의심 | AWS 자동 failover가 안 됐고, 하드웨어/인스턴스 문제로 판단될 때 | AWS Health/Event, RDS 이벤트 확인 후 |
-
-### 5-3. 백업
-
-백업은 데이터 오삭제 및 오염 복구용이다.
-
-RDS MySQL 기준으로 **자동 백업 + PITR** 방식을 사용한다.
-
-참고 자료:
-
-- <https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.BackupRetention.html>
-- <https://aws.amazon.com/ko/rds/features/backup/>
-
-저장 기간은 0~35일 내로 설정 가능하다.
-
-```text
-자동 백업: ON
-보존 기간: 14일
-백업 윈도우: KST 03:00~04:00
-수동 스냅샷: 주요 배포/마이그레이션 직전
+```
+RDS PostgreSQL
+├─ 운영 데이터: RDS의 EBS 기반 DB 스토리지
+└─ 복구용 데이터: RDS가 관리하는 자동 백업과 스냅샷
 ```
 
-자동 backup은 피크 시간대를 피해 새벽 시간대에 시행한다.
+- 상품 데이터를 사용자의 S3 버킷에 원본 파일 형태로 저장하는 구조는 아님
+- RDS가 자동 백업과 스냅샷을 AWS 내부의 S3 기반 백업 스토리지에 저장하고, 사용자는 이를 RDS 콘솔을 통해 관리
+- 직접 S3 버킷으로 스냅샷을 내보내는 기능은 별도의 기능이며 현재 구조에서는 사용하지 않음
 
-- 백업 중 몇 분간 latency가 올라갈 수 있다.
-- 백업 시작 시점에 DB 부하가 무거우면 자동 백업이 건너뛰어질 수 있는 상황에 대비한다.
+https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.html
 
-참고 자료: <https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ManagingAutomatedBackups.html>
+https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ExportSnapshot.html
 
-#### 5-3-1. 수동 스냅샷 정책
+초기 백업 정책은 다음과 같이 설정한다.
 
-수동 스냅샷은 다음 상황에서 생성한다.
+```
+자동 백업: 활성화
+보존 기간: 7일
+특정 시점 복구(PITR): 활성화
+수동 스냅샷:
+  **- 대규모 데이터 갱신 전
+  - 스키마 마이그레이션 전
+  - 주요 배포 전**
+Cross-Region 백업: 초기에는 사용하지 않음
+스냅샷 S3 Export: 사용하지 않음
+```
 
-- 마이그레이션 직전
-- 큰 범위의 데이터 보정 작업 전
+자동 백업을 사용하면 보존 기간 안의 특정 시점으로 복구할 수 있다. 다만 기존 DB가 즉시 되돌아가는 것이 아니라, 백업으로부터 **새로운 RDS 인스턴스를 생성한 뒤 애플리케이션 연결 대상을 변경하는 방식**이다.
+
+#### 장애 발생 시 복구 흐름
+
+```
+1. PostgreSQL 연결 실패 감지
+2. 추천 요청을 MySQL 기존 추천 결과 또는 인기 상품으로 전환
+3. RDS 인스턴스 복구 상태 확인
+4. 필요하면 자동 백업 또는 스냅샷으로 새 RDS 복구
+5. HNSW 인덱스와 검색 결과 검증
+6. ECS의 PostgreSQL 연결 대상을 복구된 RDS로 변경
+7. 추천 재개
+```
+
+### 3-6. ECS 사용에 따른 주의점
+
+1. **커넥션 풀**
+    
+    ECS에서는 Task마다 독립된 풀이 만들어지는데, rolling 배포를 한다고 가정하면 구 버전과 신 버전 task가 동시에 뜨는 상황이 발생해 메모리 부족이 발생할 수 있다.
+    
+    ```
+    //ex.
+    
+    평상시:
+    10 Task × 풀 5 = 50개
+    
+    배포 중:
+    20 Task × 풀 5 = 100개
+    
+    추가 커넥션:
+    크롤러 2개
+    마이그레이션 1개
+    개발·운영 접속 여유
+    ```
+    
+    가능한 모든 connectin(max_connections)를 모두 앱에 할당하지 않고 전체 커넥션 예산을 ECS 설계에 따라 조절해야 한다. — 코드 레벨에서의 조정
+    
+
+1. **마이그레이션 시 주의**
+    
+    ECS에서 여러 task 동시 시작시, 마이그레이션은 앱과 분리해 한 번만 시행하도록 한다.
+    
+    ```
+    1. 새 애플리케이션 이미지 생성
+    2. 마이그레이션 전용 ECS RunTask 1개 실행
+    3. 마이그레이션 성공 확인
+    4. ECS Service rolling deployment
+    ```
+    
+
+## 4. BE DB 인프라 확장 방향
+
+|  | PostgreSQL(벡터) | MySQL(서비스 DB) |
+| --- | --- | --- |
+| 데이터 | 5만 건 고정, 변하지 않음 | **매일 쌓임** (30일 20~21GB) |
+| 워크로드 | 읽기 100%, 피크 18 QPS | **쓰기 74%**, 피크 464 QPS |
+| 잃으면 | S3 원본으로 재생성 | **복구 불가** (회원·채팅·찜) |
+| 스냅샷 | 하나로 영구 유효 | **찍는 순간부터 낡음** |
+| 결론 | Single-AZ |  |
+
+샤딩은 제외했다. 이유는 아래와 같다.
+
+1. **현재 트래픽 형태와 맞지 않음**
+    
+    
+    | 샤딩에 적합한 조건 | 우리 수치 | 판정 |
+    | --- | --- | --- |
+    | 단일 writer 쓰기 한계 초과 | 피크 **345 write QPS** | 단일 인스턴스 범위 |
+    | 데이터가 한 인스턴스 초과 | 30일 **20~21GB** | 인스턴스 scale-up(작은 폭) |
+    | working set > 최대 인스턴스 메모리 | 최악 **2.53GB** | 8GB 인스턴스로 수용 |
+    
+    현재는 MySQL 한 대의 저장 공간이나 쓰기 성능이 한계에 도달한다는 결과는 도출되지 않는다.
+    
+2. 샤딩 전에 고려해볼 요소들(더 적은 비용)이 우선적으로 있음
+    
+    
+    | 순서 | 수단 | 효과 |
+    | --- | --- | --- |
+    | 1 | 쓰기 경로 최적화 (bulk INSERT, chat_room 갱신 축소) | 피크 QPS -20% |
+    | 2 | `chat_message` 날짜 기준 파티셔닝 | 큰 테이블을 구간별로 분할 관리 |
+    | 3 | 오래된 데이터 아카이빙(S3 이관) | working set 감소 |
+    | 4 | 인스턴스 Scale-Up | 메모리·CPU 확보 |
+
+### 4-1. Single-AZ VS Multi-AZ
+
+|  | Single-AZ | Multi-AZ |
+| --- | --- | --- |
+| 자동 장애 조치 | 없음 | 있음 |
+| RPO(데이터 손실) | **보통 5분** | **0** |
+| RTO(복구 시간) | **수 분 ~ 수 시간** | **보통 1~2분** |
+| 백업 시 I/O | 짧은 중단 | 대기본에서 떠서 중단 없음 |
+
+정리하면, **Multi-AZ가 사는 것은 "RPO 5분 + RTO 수 시간"을 "RPO 0 + RTO 1~2분"으로 바꾸는 것**이고, 그 값이 60일에 약 $105(16만원) 정도이다.
+
+> ”장애 시 손실?”
+> 
+
+```
+[설계 전제 기준]  DAU 20만, 피크 345 write QPS
+→ 5분 손실 = 약 10만 건의 쓰기 = 심각
+```
+
+DAU 20만 기준 목표 구성은 Multi-AZ이며, 그 근거는 RPO 5분이 곧 10만 건의 쓰기 손실
+
+다만 **비용이 가장 큰 제약**이다.
+
+BE DB를 Multi-AZ로 구성하고, Postgres RDS(db.t4g.small) 총 3대를 운영할 경우, 한달 RDS 비용은 대략 35~40만원이 예상되며, 이는 전체 예산의 50%에 달하는 금액이다. ECS 및 추후 쿠버네티스 전환에 따른 비용을 예상해봤을 때, 비용의 제약이 크다.
+
+### 4-2. 유사서비스 분석
+
+**사례 1. 드라마앤컴퍼니(리멤버)**
+
+- 데이터와 워크로드가 빠르게 증가해 MySQL, MariaDB, Aurora를 두고 벤치마크 테스트를 진행한 후 Aurora로 이전을 결정
+- RDS for MySQL → Aurora로의 마이그레이션은 중단 없이 5시간 만에 완료
+- read/write 기준 MySQL 대비 5배를 상회하는 성능을 보였고 장애 조치는 자동으로 1분 이내에 가능해짐
+- **처음에는 Aurora가 아니라 RDS MySQL로 시작** — 데이터와 워크로드가 증가했을 때 벤치마크 테스트 진행 후 Aurora로 이전
+
+https://aws.amazon.com/ko/blogs/korea/dramancompany-customer-case/
+
+**사례 2. 케이타운포유 — 이커머스, 훨씬 큰 규모**
+
+- 200개국 6개 언어로 500만 회원을 대상으로 서비스하며 2021년 매출 2,000억을 돌파한 이커머스 회사
+- 이벤트 발생 시 Aurora 오토스케일링으로 읽기 전용 인스턴스를 자동 증설하거나 사전 증설
+- **동일하게 트래픽 증가시 Aurora로 이전**
+    
+    https://aws.amazon.com/ko/blogs/tech/amazon-aurora-auto-scaling-strategy-for-ktown4u-global-spike-traffic-response/
+    
+
+|  | 사례 기업들 | LookDDak V2 |
+| --- | --- | --- |
+| 규모 | 회원 수백만, 매출 수천억 | DAU 20만(설계 전제 |
+| 인력 | 전담 DBA 보유 | 클라우드 2명 겸임 |
+| DB | Aurora + 리더 오토스케일링 | RDS MySQL |
+| 도달 경로 | **RDS MySQL로 시작 → 벤치마크 → Aurora 전환** | 같은 경로의 첫 단계 |
+
+LookDDak과 유사한 형태의 이커머스 기업들의 DB 인프라 확장 방향을 조사한 결과, 처음부터 Aurora/Multi-AZ를 고려하지 않고, RDS MySQL로 시작해서, 지표가 나온 뒤 근거를 갖고 옮기는 형태를 많이 보인다.
+
+### 4-3. 확장단계 및 전환 기준
+
+따라서 V2의 기본 인프라는 Single-AZ RDS(db.t3.medium)을 사용한다.
+
+앞서 언급했던 여러 유사 기업들의 확장 계기를 따져보았을 때, DB 인프라 확장을 고려한 시점은 다음과 같다.
+
+1. 지표가 목표를 벗어났을 때
+2. 복구에 걸리는 시간이 허용치를 넘었을 때
+3. 대응할 팀의 부재
+
+#### **Single-AZ로 시작 후 전환 기준**
+
+- RDS 자동 백업과 PITR 활성화
+- CloudWatch 장애 알람
+- 장애 대응 절차 문서화
+
+전환 기준
+
+1. Single-AZ 장애 복구 시 측정한 실제 복구 시간이 팀이 정한 RTO를 초과하면 Multi-AZ로 전환
+    
+    ```
+    장애 감지
+    → 백업에서 새 RDS 생성
+    → 보안 그룹·파라미터 그룹 적용
+    → Secrets Manager 접속 정보 변경
+    → ECS 재배포
+    → 정상 동작 확인
+    ```
+    
+2. 서비스 SLA/SLO가 확정되면 MySQL 장애로 발생한 **월 누적 중단 시간이 해당 목표의 월간 허용 장애 시간 중 50%를 소진**할 때 Multi-AZ로 전환
+    
+    
+    | 가용성 목표 | 월 허용 장애 시간 | 50% 경고선 |
+    | --- | --- | --- |
+    | 99.9% | 약 43.2분 | 약 21.6분 |
+    | 99.95% | 약 21.6분 | 약 10.8분 |
+    | 99.99% | 약 4.3분 | 약 2.2분
 
 </details>
 
