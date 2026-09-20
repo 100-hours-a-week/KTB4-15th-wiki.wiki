@@ -1447,6 +1447,8 @@ FastAPI가 여러 인스턴스로 떠 있을 때, 어떤 인스턴스가 어떤 
 
 </details>
 
+---
+
 <details><summary><h2>3.2. DB 인프라 확장 방향</h2></summary>
 
 ## 3. Postgres DB 인프라 확장 방향
