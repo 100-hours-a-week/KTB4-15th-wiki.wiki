@@ -1828,3 +1828,248 @@ LookDDak과 유사한 형태의 이커머스 기업들의 DB 인프라 확장 �
 
 </details>
 
+<details><summary><h2>4. CI/CD </h2></summary>
+
+V2(DAU 20만)에서는 중단 배포시, 서비스 중단 타임에 따른 손실(구매율 저하)가 크므로, 가용성을 보장하고 계획된 다운타임을 제거하고 배포 시간대 제약을 줄이기 위해 무중단 배포를 선택한다.
+
+> ”DAU 20만 명인 현재 서비스에서 Peak Time 기준 초당 이용자 16.2명, 구매율 2%로 가정하면([참고](https://brunch.co.kr/@mobiinside/3526)), 서비스가 1분간 멈출 경우 **약** 20건의 상품 판매 기회가 즉시 손실됩니다.”
+> 
+
+- V2 트래픽에서 중단 배포를 선택할 경우, 고가용성이 중요한 LookDDak 서비스 특성 상 최대한 트래픽이 없는 새벽시간대에 진행해야 함
+    - 배포 빈도를 떨어트려 장애 수정 속도를 악화시킴
+- ECS는 별도 서버를 수동으로 교체하지 않고도 무중단 배포와 자동 롤백 기능을 제공
+****
+
+## 1.  배포 방식
+
+### 1-1.  롤링 배포(ECS 기본)
+
+```
+Task A, B 실행 중 (desiredCount 2)
+→ 새 Task C 시작
+→ C가 ALB 헬스체크 통과
+→ 기존 A를 ALB에서 제외(draining) → 종료
+→ 새 Task D 시작 → 통과 → B 종료
+```
+
+새 Task로 순차 교체하는 방식
+
+| 장점 | 한계 |
+| --- | --- |
+| 이미지·환경변수·실행 오류를 자동 감지 | 비즈니스 로직 오류는 잡지 못할 수 있음 |
+| 실패 배포가 Task를 무한히 재생성하는 것을 방지 | 헬스체크가 부실하면 잘못된 버전도 성공 처리 |
+| 마지막 정상 배포로 자동 롤백 | 롤백도 다시 Task를 교체하므로 수분 소요 |
+| 별도 CodeDeploy 없이 ECS에서 제공 | 이전 정상 배포가 없으면 롤백 불가능 |
+| 운영자 부재 시에도 기본 복구 가능 | DB 마이그레이션은 되돌려주지 않음 |
+
+https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_service-options.html
+
+https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeploymentConfiguration.html
+
+https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html
+
+*AWS에서 롤링 배포를 비용과 운영 복잡성을 줄이면서 점진적으로 교체하는 기본 전략으로 설명
+
+### 1-2. Blue/green(ECS 네이티브)
+
+```
+Blue: 현재 버전이 Production 트래픽 처리
+Green: 새 버전 Task 전체 실행
+→ Green ALB 헬스체크
+→ 선택적으로 Green 전용 테스트 수행
+→ 검증 성공 시 Production 트래픽을 Green으로 전환
+→ bake time 동안 Blue 유지
+→ 이상 발견 시 Blue로 트래픽 복귀
+→ 정상일 경우 Blue 종료
+```
+
+https://docs.aws.amazon.com/AmazonECS/latest/developerguide/blue-green-deployment-how-it-works.html
+
+*bake time — 트래픽 전환 후에도 Blue Task를 바로 종료하지 않고 일정 시간 유지, bake time 중 문제 발생 시 blue로 전환
+
+| 장점 | 단점 |
+| --- | --- |
+| **사용자 트래픽 전에 새 버전 검증 가능** | 배포 1회에 걸리는 시간이 길어짐(bake time) |
+| 롤백이 트래픽 전환이라 빠름 | 구버전·신버전이 완전히 분리되지만 **DB는 공유** |
+| CodeDeploy 불필요 (2025.7~) | 리스너·타깃그룹 2벌 구성 필요 |
+
+https://docs.aws.amazon.com/AmazonECS/latest/developerguide/migrate-codedeploy-to-ecs-bluegreen.html
+
+### 1-3. Canary(선형 배포)
+
+```
+Canary: 새 버전에 10% → (관찰) → 100%
+```
+
+https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_CanaryConfiguration.html
+
+| 장점 | 단점 |
+| --- | --- |
+| 새 버전 문제의 영향 범위를 제한 | 배포가 오래 걸림 |
+| 실제 트래픽으로 검증 가능 | 오류율·응답시간 모니터링이 정확해야 함 |
+| 고위험 변경에 유리 | 여러 버전이 더 오래 공존 |
+| 자동 중단과 롤백 가능 | 초기 구축이 롤링보다 복잡 |
+
+## 2. DB 마이그레이션
+
+롤링뿐만 아니라 Blue/Green과 Canary도 구버전과 신버전이 동시에 같은 DB를 사용한다. 따라서 다음과 같은 문제가 발생 가능하다.
+
+```
+DB 컬럼 삭제
+→ 신버전은 삭제된 컬럼을 사용하지 않음
+→ 아직 실행 중인 구버전은 해당 컬럼을 조회
+→ 구버전 오류
+→ 롤백해도 구버전이 정상 동작하지 않음
+```
+
+이를 피하기 위해 무중단 배포에서 마이그레이션은 다음과 같은 순서로 진행 — **`expand-contract`**
+
+```
+1차: 새 컬럼 추가
+     기존 컬럼은 유지
+
+2차: 신버전이 새 컬럼을 읽고 쓰도록 배포
+     필요하면 일정 기간 기존 컬럼에도 함께 기록
+
+3차: 구버전이 완전히 사라지고 롤백 기간이 끝난 뒤
+     기존 컬럼 삭제
+```
+
+마이그레이션은 애플리케이션 Task가 시작될 때마다 실행하지 않는다. ECS에서는 여러 Task가 동시에 시작될 수 있으므로, 마이그레이션 전용 Task를 한 번만 실행해야 한다.
+
+## 3. LookDDak 배포 방식
+
+| 워크로드 | 배포 방식 | 근거 |
+| --- | --- | --- |
+| Spring Boot API | 롤링 + 서킷 브레이커 | ALB 기반 서비스이며 현재 운영 인력과 관측 수준에서 가장 단순함 |
+| Next.js | 롤링 | 일반 HTTP 서비스로 순차 교체 가능. 구버전 정적 자산 보존 필요 |
+| **FastAPI Chat API** | **롤링 + 서킷 브레이커** | 채팅·LLM 요청을 실시간 처리 |
+| **FastAPI VTON Worker** | **롤링** | ALB 트래픽 분배 대상이 아니므로 Blue/Green·Canary 이점이 작음 |
+| 크롤러 | ECS RunTask | 다음 실행부터 새 이미지 사용 |
+
+롤링 배포를 선택하는 이유는 다음과 같다.
+
+1. `desiredCount=2`, `minimumHealthyPercent=100`으로 기존 처리 용량을 유지하면서 무중단 교체가 가능 — 별도의 리소스 사용X
+2. Blue/Green보다 Target Group과 검증 Hook 구성이 단순해 소규모 운영팀에 적합 — 발생 가능한 에러 방지
+3. 서킷 브레이커로 이미지·설정·기동·헬스체크 실패를 자동 감지 가능
+    - CloudWatch Alarm을 추가하면 정상 기동 후 발생하는 5xx와 응답 지연도 롤백 기준으로 사용할 수 있음
+4. FastAPI는 SQS Worker는 ALB 기반 Blue/Green·Canary를 전체 서비스에 일관되게 적용하기 어렵다.
+
+## 4. CI/CD 파이프라인
+
+### 4-1. 전체 흐름
+
+GitHub 저장소를 사용한다는 전제에서는 **GitHub Actions + ECR + ECS** 구성이 가장 단순하다.
+
+```
+Pull Request
+→ 정적 검사·테스트·Docker 빌드 검증
+→ 코드 리뷰 후 main 병합
+→ Docker 이미지 한 번 빌드
+→ ECR 업로드
+
+→ Staging 배포·검증
+→ 운영 배포 승인
+→ DB 마이그레이션 전용 Task 실행
+→ ECS 롤링 배포
+→ Smoke Test·CloudWatch 감시
+→ 성공 또는 자동 롤백
+```
+
+운영 배포 권한 — GitHub에 장기 AWS Access Key를 저장하지 않고 **OIDC로 임시 권한을 발급 유지** 
+
+### 4-2. CI 단계
+
+Pull Request마다 다음 검증을 통과해야 병합할 수 있게 한다.
+
+| 단계 | 검증 내용 |
+| --- | --- |
+| 코드 검사 | formatter, lint, type check |
+| 단위 테스트 | Spring, Next.js, FastAPI 각각 실행 |
+| 통합 테스트 | MySQL·Postgres등 실제 의존성과 API 연동 검증 |
+| Docker 검증 | 이미지가 정상적으로 빌드되고 컨테이너가 기동하는지 확인 |
+| API 계약 검증 | Spring과 FastAPI, Next.js와 Spring 사이 요청·응답 호환성 확인 |
+
+`main` 브랜치 직접 push를 막고, CI 성공과 최소 1명의 리뷰를 병합 조건으로 둔다.
+
+### 4-3. 이미지 관리
+
+서비스별로 ECR 저장소를 분리한다.
+
+```
+lookddak-next
+lookddak-spring
+lookddak-fastapi-chat
+lookddak-vton-worker
+lookddak-crawler
+```
+
+- 이미지는 `latest` 대신 Git commit SHA로 식별
+- ECR 기본 `scan on push`를 사용하고 `CRITICAL` 취약점이 발견되면 배포를 중단
+
+### 4-4. 운영 배포 단계
+
+```
+1. Git SHA 이미지 빌드 및 ECR 업로드
+2. Staging Task Definition 신규 리비전 등록
+3. Staging 롤링 배포
+4. Smoke Test 실행
+5. 운영 배포 자동 승인
+6. DB 변경이 있으면 Migration RunTask 1개 실행
+7. Migration exit code 0 확인
+8. 운영 Task Definition 신규 리비전 등록
+9. ECS Service 업데이트
+10. ECS 안정 상태 및 CloudWatch Alarm 확인
+11. 배포 결과 알림
+```
+
+현재는 관측 체계가 충분하지 않으므로 운영 배포 전에 승인 단계를 두는 편이 안전하다. 배포 성공률과 자동 검증 수준이 높아진 뒤 자동 승인으로 전환한다.
+
+동시에 두 운영 배포가 실행되지 않도록 **배포 동시성은 1개로 제한**한다. 새 commit이 들어와도 진행 중인 운영 배포를 강제로 취소하지 않고 다음 순서로 기다리게 한다.
+
+## 5. 롤링 배포 세부 설정
+
+API 서비스의 시작값은 다음과 같이 잡을 수 있다.
+
+| 항목 | Spring | Next.js | FastAPI Chat |
+| --- | --- | --- | --- |
+| `desiredCount` | 최소 2 | 최소 2 | 최소 2 |
+| `minimumHealthyPercent` | 100% | 100% | 100% |
+| `maximumPercent` | 150% | 150% | 150% |
+| Circuit Breaker | 활성 | 활성 | 활성 |
+| 자동 Rollback | 활성 | 활성 | 활성 |
+| Health grace period | 120초 | 30초 | 30초 |
+| Deregistration delay | 30초 | 30초 | 120초 이상 검토 |
+| `stopTimeout` | 45초 | 45초 | 최대 120초 |
+
+`desiredCount=2`, `maximumPercent=150%`이면 최대 3개가 실행되므로 새 태스크를 한 개씩 교체한다. 
+
+`200%`도 가능하지만 새 태스크 두 개를 동시에 실행하므로 EC2 여유 용량과 DB 커넥션도 두 배 가까이 필요하다. 
+
+---
+
+## 6. 워크로드별 처리
+
+| 워크로드 | 배포 처리 |
+| --- | --- |
+| Spring Boot | ALB 헬스체크를 사용하는 표준 롤링 배포 |
+| Next.js | 롤링 배포 동일 |
+| FastAPI Chat API | ALB 기반 롤링, 스트리밍 연결의 graceful shutdown 적용 |
+| FastAPI VTON Worker | ECS 롤링 배포, 기존 Worker를 새 Worker로 순차 교체하며, 완료되지 않은 작업은 SQS에서 다시 전달 |
+| Crawler | 신규 Task Definition 등록 후 Scheduler 갱신 — 상시 실행 서비스가 아니므로 롤링 배포하지 않으며, 다음 예약 실행부터 새 이미지 사용 |
+| DB Migration | 애플리케이션과 분리된 ECS RunTask를 정확히 한 번 실행 — 구체화 필요 |
+
+---
+
+## 7. 보안
+
+- DB 비밀번호와 API Key는 GitHub Actions나 Task Definition 평문에 넣지 않고 Parameter Store 활용
+- CI용 IAM Role과 운영 배포용 IAM Role을 분리
+- 모든 로그에 `git_sha`, `service`, `task_definition_revision`, `request_id`를 남김
+- ECS 배포 성공·실패 이벤트를 EventBridge로 받아 discord에 알린다. [ECS 배포 이벤트](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_service_deployment_events.html)
+- Secret이 변경되어도 실행 중인 Task에는 자동 반영되지 않으므로 Secret 교체 후 새 배포를 실행한다.
+
+**최종적으로는** `PR 검증 → 이미지 1회 빌드 → Staging 검증 → 운영 승인 → 마이그레이션 1회 → ECS 롤링 → Smoke Test·Alarm 감시 → 자동 롤백` 구조가 적합합니다.
+
+</details>
+
