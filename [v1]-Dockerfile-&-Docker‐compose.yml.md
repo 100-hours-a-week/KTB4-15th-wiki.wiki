@@ -20,6 +20,7 @@
 ```
 
 ```docker
+
 # syntax=docker/dockerfile:1
 
 # =========================
@@ -52,7 +53,7 @@ RUN ./gradlew test bootJar --no-daemon
 # Spring Boot jar를 레이어별로 분리한다.
 # 애플리케이션 코드만 바뀌면 application 레이어 위주로 다시 전송된다.
 RUN java -Djarmode=tools \
-    -jar build/libs/app.jar \
+    -jar build/libs/lookddak-be.jar \
     extract \
     --layers \
     --launcher \
@@ -94,11 +95,12 @@ EXPOSE 8080
 
 # 메모리와 timezone 설정은 JAVA_TOOL_OPTIONS로 외부에서 주입한다.
 # 레이어 추출 방식이므로 app.jar 대신 Spring Boot JarLauncher를 실행한다.
-ENTRYPOINT [
-  "java",
-  "-XX:+ExitOnOutOfMemoryError",
-  "org.springframework.boot.loader.launch.JarLauncher"
+ENTRYPOINT [ \
+  "java", \
+  "-XX:+ExitOnOutOfMemoryError", \
+  "org.springframework.boot.loader.launch.JarLauncher" \
 ]
+
 ```
 
 - **빌드 단계**와 **실행 단계 분리**
@@ -169,6 +171,8 @@ RUN pip install --require-hashes -r requirements-dev.txt
 
 WORKDIR /app
 
+# pyproject.toml의 ruff/pytest 설정을 로컬 개발 환경과 동일하게 적용한다.
+COPY pyproject.toml .
 COPY app ./app
 COPY tests ./tests
 
@@ -213,6 +217,7 @@ EXPOSE 8000
 CMD ["uvicorn", "app.main:app", \
      "--host", "0.0.0.0", \
      "--port", "8000"]
+
 ```
 
 - builder stage에 운영 의존성만 설치 → runtime에 FastAPI 실행에 필요한 패키지만 들어가도록 함
