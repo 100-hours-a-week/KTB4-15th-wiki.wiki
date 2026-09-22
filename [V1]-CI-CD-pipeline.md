@@ -27,7 +27,7 @@
     jobs:
       test-and-build:
         name: Frontend CI Pipeline (Docker)
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-24.04-arm
         timeout-minutes: 15
     
         steps:
@@ -143,7 +143,7 @@ Runner의 JDK 환경으로 빌드하고 CD에서 Dockerfile로 이미지를 다�
     jobs:
       test-and-build:
         name: Backend CI Pipeline (Docker)
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-24.04-arm
         timeout-minutes: 15
     
         steps:
@@ -194,7 +194,7 @@ Python 의존성, 시스템 패키지, 런타임 환경이 Runner와 Docker 이�
     jobs:
       test-and-build:
         name: AI Backend CI Pipeline
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-24.04-arm
         timeout-minutes: 15
     
         steps:
@@ -208,7 +208,7 @@ Python 의존성, 시스템 패키지, 런타임 환경이 Runner와 Docker 이�
             uses: docker/build-push-action@v5
             with:
               context: .
-              target: builder
+              target: test
               push: false
               cache-from: type=gha
               cache-to: type=gha,mode=max
@@ -416,6 +416,7 @@ Compose healthcheck + Nginx 경유 smoke
 ```
 
 ```yaml
+
 name: BE CD
 
 run-name: >-
@@ -458,6 +459,7 @@ concurrency:
 env:
   AWS_REGION: ap-northeast-2
   ECR_REPOSITORY: lookddak-spring
+  SERVICE_KEY: be
   SSM_EXEC_TIMEOUT: "780" # EC2 배포 스크립트 실행 제한: 13분
   POLL_TIMEOUT: "900"     # GitHub의 SSM 결과 대기 제한: 15분
 
@@ -466,7 +468,7 @@ jobs:
   # workflow_dispatch는 기존 이미지 롤백이므로 이 job을 건너뛴다.
   build-and-push:
     if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     environment: production
     permissions:
@@ -476,7 +478,7 @@ jobs:
       tag: ${{ steps.vars.outputs.tag }}
 
     steps:
-      - name: Guard - main 브랜치 확인
+      - name: Guard - feature/cd 브랜치 확인
         if: ${{ github.ref != 'refs/heads/main' }}
         run: |
           echo "main 브랜치만 자동 배포할 수 있습니다. 현재 ref: ${GITHUB_REF}"
@@ -518,7 +520,7 @@ jobs:
     if: >-
       ${{
         always() &&
-(
+        (
           (github.event_name == 'push' && needs.build-and-push.result == 'success') ||
           github.event_name == 'workflow_dispatch'
         )
@@ -531,10 +533,10 @@ jobs:
       contents: read
 
     steps:
-      - name: Guard - main 브랜치 확인
-        if: ${{ github.ref != 'refs/heads/main' }}
+      - name: Guard - feature/cd 브랜치 확인
+        if: ${{ github.ref != 'refs/heads/feature/cd' }}
         run: |
-          echo "main 브랜치의 워크플로만 운영에 배포할 수 있습니다. 현재 ref: ${GITHUB_REF}"
+          echo "feature/cd 브랜치의 워크플로만 운영에 배포할 수 있습니다. 현재 ref: ${GITHUB_REF}"
           exit 1
 
       - name: 배포 태그와 사유 확정
@@ -582,6 +584,69 @@ jobs:
         env:
           TAG: ${{ steps.deploy_meta.outputs.tag }}
           INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          PARAMS=$(jq -nc \
+            --arg cmd "/opt/lookddak/scripts/deploy.sh ${SERVICE_KEY} ${TAG} ${GITHUB_RUN_ID}" \
+            --arg timeout "$SSM_EXEC_TIMEOUT" \
+            '{commands: [$cmd], executionTimeout: [$timeout]}')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "${SERVICE_KEY}-cd ${TAG} run ${GITHUB_RUN_ID}" \
+            --timeout-seconds 60 \
+            --parameters "$PARAMS" \
+            --cloud-watch-output-config "CloudWatchOutputEnabled=true,CloudWatchLogGroupName=/lookddak/deploy" \
+            --query "Command.CommandId" --output text)
+
+          echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
+
+      - name: 배포 결과 폴링
+        env:
+          COMMAND_ID: ${{ steps.send.outputs.command_id }}
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          TAG: ${{ steps.deploy_meta.outputs.tag }}
+          REASON: ${{ steps.deploy_meta.outputs.reason }}
+        run: |
+          DEADLINE=$(( $(date +%s) + POLL_TIMEOUT ))
+          STATUS="Pending"
+          while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+              --query "Status" --output text 2>/dev/null || echo "NotYet")
+            echo "$(date '+%T') status=$STATUS"
+            case "$STATUS" in
+              Success|Failed|Cancelled|TimedOut) break ;;
+              *) sleep 10 ;;
+            esac
+          done
+
+          RESULT=$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+            --output json 2>/dev/null || echo '{}')
+          CODE=$(echo "$RESULT" | jq -r '.ResponseCode // "unknown"')
+
+          echo "----- EC2 스크립트 출력(끝부분) -----"
+          echo "$RESULT" | jq -r '.StandardOutputContent // ""' | tail -n 60
+          echo "$RESULT" | jq -r '.StandardErrorContent // ""' | tail -n 30
+
+          {
+            echo "### BE 배포 결과"
+            echo "- 이벤트: ${GITHUB_EVENT_NAME}"
+            echo "- 태그: \`${TAG}\`"
+            echo "- 사유: ${REASON}"
+            echo "- SSM 상태: ${STATUS} / 종료 코드: ${CODE}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          case "$STATUS:$CODE" in
+            Success:0) echo "배포 성공"; exit 0 ;;
+            *:1)  echo "::error::새 버전 배포 실패 (서비스 미변경 또는 이전 버전 복구됨)"; exit 1 ;;
+            *:2)  echo "::error::이전 버전 복구까지 실패! 즉시 수동 확인"; exit 1 ;;
+            *:64) echo "::error::EC2 배포 설정 오류 (.env, compose, 명령 설치 상태 확인)"; exit 1 ;;
+            *:75) echo "::error::다른 배포가 진행 중이라 시작하지 못함. 끝난 뒤 재실행"; exit 1 ;;
+            *)    echo "::error::결과 확인 불가(status=$STATUS). CloudWatch /lookddak/deploy 확인"; exit 1 ;;
+          esac
+
 ```
 
 - push: 반드시 build-and-push를 통과한 현재 main 커밋만 배포한다.
