@@ -858,5 +858,3 @@ server {
 1. 임시 nginx 제거 후 Compose 전환 후 배포
 2. deploy.sh 변경
 3. CI/CD 파이프라인 확인
-
-## 5. ECS Fargate 세팅
