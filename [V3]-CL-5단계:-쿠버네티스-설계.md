@@ -1,3 +1,30 @@
+## 목차
+
+- [1. Kubernetes 도입 근거](#1-kubernetes-도입-근거)
+  - [1-1. 상황 가정](#1-1-상황-가정)
+  - [1-2. 도입 근거](#1-2-도입-근거)
+  - [1-3. 결론](#1-3-결론)
+
+- [2. K8s 도구 결정](#2-k8s-도구-결정)
+  - [2-1. kubeadm VS Amazon EKS](#2-1-kubeadm-vs-amazon-eks)
+  - [2-2. Amazon EKS 도입 근거](#2-2-amazon-eks-도입-근거)
+  - [2-3. 최종 결정](#2-3-최종-결정)
+
+- [3. K8s Architecture 설계](#3-k8s-architecture-설계)
+  - [3-1. 워크로드 분리](#3-1-워크로드-분리)
+  - [3-2. 환경·클러스터 경계](#3-2-환경클러스터-경계)
+  - [3-3. 요청 흐름 및 라우팅](#3-3-요청-흐름-및-라우팅)
+  - [3-4. 워크로드별 K8s 리소스 모델](#3-4-워크로드별-k8s-리소스-모델)
+  - [3-5. 트래픽 및 가용성 요구사항](#3-5-트래픽-및-가용성-요구사항)
+  - [3-6. 워크로드 실행 표준](#3-6-워크로드-실행-표준)
+  - [3-7. Node 및 Scheduling](#3-7-node-및-scheduling)
+  - [3-8. 권한 및 Secret](#3-8-권한-및-secret)
+
+- [4. K8s 배포 전략](#4-k8s-배포-전략)
+  - [4-1. 기존 CI/CD와 GitOps 책임 분리](#4-1-기존-cicd와-gitops-책임-분리)
+  - [4-2. GitOps 저장소 및 환경 구성](#4-2-gitops-저장소-및-환경-구성)
+
+
 ## 1. Kubernetes 도입 근거
 
 ### 1-1. 상황 가정
@@ -1904,7 +1931,7 @@ https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html
 
 ## 4. K8s 배포 전략
 
-!image.png
+<img width="2048" height="750" alt="image" src="https://github.com/user-attachments/assets/b656005f-366c-4607-b28c-32fc2c585a3c" />
 
 *GitOps — “Git이 배포 상태의 기준이 된다”
 
