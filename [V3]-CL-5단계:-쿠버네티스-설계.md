@@ -1905,19 +1905,7 @@ https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html
     | 유출 의심 Secret | 주기와 관계없이 즉시 교체 |
     
     *RDS Secret을 제외한 나머지는 담당 파트가 다 있으므로 자동 rotation을 적용시키지 않는다
-    
-
-1. 감사
-    - `GetSecretValue`
-    - `PutSecretValue`
-    - `RotateSecret`
-    - `DeleteSecret`
-    - `AccessDenied`
-    - 비정상적인 대량 조회
-    
-    를 CloudTrail과 CloudWatch에서 감시한다. Secrets Manager API 호출은 CloudTrail 관리 이벤트로 기록된다.
-    
-    https://docs.aws.amazon.com/secretsmanager/latest/userguide/monitoring-cloudtrail.html
+   
     
 
 1. GitOps 노출 방지
