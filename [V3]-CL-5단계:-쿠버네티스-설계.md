@@ -5,10 +5,11 @@
   - [1-2. 도입 근거](#1-2-도입-근거)
   - [1-3. 결론](#1-3-결론)
 
-- [2. K8s 도구 결정](#2-k8s-도구-결정)
-  - [2-1. kubeadm VS Amazon EKS](#2-1-kubeadm-vs-amazon-eks)
-  - [2-2. Amazon EKS 도입 근거](#2-2-amazon-eks-도입-근거)
-  - [2-3. 최종 결정](#2-3-최종-결정)
+- [2. K8s 플랫폼 결정](#2-k8s-플랫폼-결정)
+  - [2-1. 플랫폼 설계 기준](#2-1-플랫폼-설계-기준)
+  - [2-2. 후보 서비스](#2-2-후보-서비스)
+  - [2-3. 현재 서비스 기준 종합 비교](#2-3-현재-서비스-기준-종합-비교)
+  - [2-4. EKS 도입 근거](#2-4-eks-도입-근거)
 
 - [3. K8s Architecture 설계](#3-k8s-architecture-설계)
   - [3-1. 워크로드 분리](#3-1-워크로드-분리)
@@ -23,7 +24,6 @@
 - [4. K8s 배포 전략](#4-k8s-배포-전략)
   - [4-1. 기존 CI/CD와 GitOps 책임 분리](#4-1-기존-cicd와-gitops-책임-분리)
   - [4-2. GitOps 저장소 및 환경 구성](#4-2-gitops-저장소-및-환경-구성)
-
 
 ## 1. Kubernetes 도입 근거
 
@@ -209,192 +209,348 @@ Kubernetes는 다음 항목을 공통 플랫폼으로 제공한다.
 > **현재 애플리케이션 구조를 즉시 MSA로 재개발하지 않고도, 역할별로 증가한 워크로드의 배포·확장·권한·보안 정책을 표준화하고 향후 실제 서비스 분리에 대비할 수 있는 공통 운영 기반을 구축한다.**
 > 
 
-## 2. K8s 도구 결정
+## 2. K8s 플랫폼 결정
 
-### 2-1. kubeadm VS Amazon EKS
+### 2-1. 플랫폼 설계 기준
 
-kubeadm과 Amazon EKS의 핵심 차이는 **Kubernetes Control Plane의 구축·고가용성·장애 복구·업그레이드를 누가 책임지는가**이다.
-
-#### i. 관리 범위 비교
-
-| 비교 항목 | kubeadm | Amazon EKS |
+| 판단 기준 | 현재 서비스의 조건 | 선택에 미치는 영향 |
 | --- | --- | --- |
-| Control Plane 구축 | 사용자가 직접 구축 | AWS가 구축·관리 |
-| API Server·etcd 고가용성 | 사용자가 직접 구성 | AWS가 Multi-AZ로 구성 |
-| Control Plane Load Balancer | 사용자가 직접 구성 | AWS가 관리형 Endpoint 제공 |
-| 장애 감지·인스턴스 교체 | 사용자가 직접 처리 | AWS가 자동 감지·교체 |
-| etcd 백업·복구 | 사용자 책임 | AWS 관리 영역 |
-| Kubernetes 버전 업그레이드 | 구성요소별로 직접 수행 | EKS API를 통해 관리형 업그레이드 |
-| Worker Node | 사용자 책임 | MNG·Karpenter·Auto Mode 중 선택 |
-| AWS IAM 연동 | 별도 OIDC·IAM 연동 구성 필요 | EKS Pod Identity·IRSA(IAM Roles for ServiceAccount) 지원 |
-| AWS LB·스토리지 연동 | Controller·CSI Driver 직접 구성 | EKS Add-on 또는 Auto Mode로 관리 가능 |
-| Control Plane 설정 자유도 | 높음 | AWS가 허용하는 범위로 제한 |
+| 기존 클라우드 자산 | SQS, RDS, S3, ECR, IAM, EC2, ALB 사용 | AWS 내부 연동과 기존 자산 재사용이 중요 |
+| 데이터베이스 연결 | 운영 RDS는 VPC 내부의 private access가 적절 | 다른 클라우드의 Cluster를 사용하면 별도 사설망 연결 필요 |
+| 워크로드 권한 | Pod별로 S3·SQS·Secrets 접근 권한 분리 필요 | Kubernetes ServiceAccount와 Cloud IAM의 직접 연동 필요 |
+| 배포 체계 | GitHub Actions + ECR + Argo CD + Helm을 사용할 예정 | 별도 CI/CD 제품군을 중복 도입할 필요가 낮음 |
+| 환경 | dev/prod Cluster 2개 | Cluster별 고정비와 반복 운영 부담이 중요 |
+| Multi-cloud | 현재 명시된 요구 없음 | 이식성만을 위해 운영 복잡도를 추가할 근거가 약함 |
 
-```
-Amazon EKS 기본 사용
-├─ Control Plane: AWS 관리
-└─ Worker Node·Application: 사용자 관리
+### 2-2. 후보 서비스
 
-Amazon EKS + EKS Auto Mode
-├─ Control Plane: AWS 관리
-├─ Worker Node 수명주기: AWS 관리
-└─ Application·Pod 설정: 사용자 관리
-```
+#### i. Amazon Elastic Kubernetes Service(EKS)
 
-#### ii. kubeadm
+EKS는 AWS가 Kubernetes Control Plane을 관리하는 서비스이다. Worker Node는 Managed Node Group, Karpenter 또는 EKS Auto Mode 등으로 구성할 수 있다.
 
-`kubeadm`은 Kubernetes Cluster를 생성하는 도구이며, Control Plane을 대신 운영해 주는 관리형 서비스가 아니다.
+**장점** 
+
+1. **현재 AWS 자산과 같은 Cloud 및 VPC 경계에서 구성할 수 있다.**
+    
+    EKS Node와 Pod를 기존 RDS, SQS, S3, ECR, ALB가 있는 AWS 네트워크 및 계정 체계 안에 배치할 수 있다.
+    
+
+1. **Pod 단위 AWS 권한 분리가 현재 요구와 직접 일치한다.**
+    
+    EKS Pod Identity는 Kubernetes ServiceAccount에 IAM Role을 연결하여 S3·SQS 등 AWS API에 대한 임시 자격증명을 Pod에 제공한다. 하나의 Node IAM Role을 여러 워크로드가 공유하거나 장기 Access Key를 Secret에 저장할 필요가 없다.
+    
+
+1.  **기존 AWS 운영 체계를 재사용할 수 있다.**
+    
+     IAM·CloudTrail·CloudWatch·ECR·VPC·Security Group 등 현재 운영 대상과 Kubernetes를 같은 계정 및 감사 체계에서 관리할 수 있다. EBS CSI Driver도 EKS Add-on으로 제공된다.
+    
+2. **표준 Kubernetes 리소스를 그대로 사용할 수 있다.**
+    
+    Deployment, Service, StatefulSet, HPA, RBAC, NetworkPolicy, Helm, Argo CD 같은 표준 도구를 유지하므로 애플리케이션 Manifest 자체가 AWS 전용 형식으로 바뀌지는 않는다. 종속성은 주로 Pod Identity, Load Balancer, StorageClass와 같은 인프라 연동 계층에 생긴다.
+    
+
+단점
+
+- 표준 지원 버전 기준 **Cluster당 시간당 관리 비용**이 발생하며, 지원 기간이 지난 버전을 유지하면 extended support 비용이 크게 증가한다. 2026-10-28 기준 공식 가격은 standard support가 **Cluster당 시간당 USD 0.10, extended support가 USD 0.60**이다.
+    
+    https://aws.amazon.com/eks/pricing/
+    
+- Pod Identity, ALB Controller, EBS CSI, Auto Mode 등 AWS 전용 기능을 사용할수록 다른 Cloud로 이전할 때 연동 계층을 교체해야 한다.
+
+#### 현재 서비스 적합성
+
+현재 서비스는 SQS 기반 Worker, private RDS, S3 객체, ECR 이미지, IAM 권한을 계속 사용한다. 따라서 EKS는 새로운 기능을 추가해서라기보다, **이미 존재하는 AWS 의존성을 Kubernetes와 연결할 때 별도의 Cloud 간 네트워크 및 자격증명 계층을 만들지 않아도 된다는 점**에서 가장 적합하다.
+
+#### ii. Google Kubernetes Engine(GKE)
+
+GKE는 Google Cloud의 관리형 Kubernetes 서비스이며, Node를 직접 구성하는 Standard와 Node 수명주기를 더 많이 위임하는 Autopilot을 제공한다. EKS가 AWS의 EC2·IAM·ALB와 연결된다면, GKE는 Google Cloud의 Compute Engine·Google Cloud IAM·Cloud Load Balancing과 연결된다.
+
+| GKE | EKS에서 비슷한 구성 요소 | 역할 |
+| --- | --- | --- |
+| GKE Standard | EKS + Managed Node Group | Node Pool의 VM 종류·크기·개수와 설정을 사용자가 비교적 직접 결정 |
+| GKE Autopilot | EKS Auto Mode | Pod 요구사항에 맞춰 Node를 자동으로 준비하고 Node 운영 부담을 줄임 |
+| Release Channel | EKS Kubernetes 버전·Upgrade Policy | Rapid·Regular·Stable 등 안정성 수준에 따라 Upgrade 시점 관리 |
+| Workload Identity Federation for GKE | EKS Pod Identity | Kubernetes ServiceAccount를 Cloud IAM 권한과 연결 |
+| Cloud Load Balancing 연동 | AWS Load Balancer Controller + ALB·NLB | Kubernetes Service·Ingress·Gateway를 Cloud Load Balancer로 연결 |
+| Artifact Registry | Amazon ECR | Container Image 저장소 |
+| Cloud Monitoring·Logging | CloudWatch | Log·Metric 수집 및 관측 |
+
+`GKE Standard`는 EKS에서 Managed Node Group을 직접 설계하는 방식에 가깝다. 어떤 VM을 Node로 사용할지, Node Pool을 몇 개로 나눌지와 Autoscaling 범위를 사용자가 정한다.
+
+`GKE Autopilot`은 EKS Auto Mode와 비슷하게 Node provisioning·확장·Upgrade를 Cloud Provider에 더 많이 위임하는 방식이다. 다만 두 서비스의 세부 과금과 제약은 다르다. EKS Auto Mode는 AWS EC2 Instance를 관리해 주는 성격이 강하고, GKE Autopilot의 일반 목적 Workload는 Pod의 CPU·Memory `requests`를 중심으로 과금된다. 따라서 둘 다 “Node 운영을 줄이는 모드”이지만 동일한 제품은 아니다.
 
 **장점**
 
-- API Server, Scheduler, Controller Manager, etcd를 직접 구성할 수 있다.
-- Kubernetes 인증서, Admission 설정, CNI 등 Control Plane 수준의 제어 범위가 넓다.
-- On-premise, Multi-cloud 등 특정 Cloud에 종속되지 않는 구성이 가능하다.
-- EKS Cluster 이용료가 발생하지 않는다.
+1. **Kubernetes 및 Node 수명주기 자동화 수준이 높다.**
+    
+    GKE Autopilot을 사용하면 EKS Auto Mode처럼 Pod가 요청한 CPU·Memory·GPU 조건에 맞춰 Google Cloud가 필요한 Node를 준비한다. 개발 팀은 Node Instance Type과 Node 수를 계속 직접 조정하기보다 Pod의 `resources.requests`와 Scheduling 조건을 중심으로 관리할 수 있다.
+    
+    GKE Release Channel은 Kubernetes Upgrade 정책이다. 예를 들어 `Stable` Channel은 새로운 Kubernetes Version을 늦게 받아 안정성을 우선하고, `Rapid` Channel은 새 기능을 더 빨리 받는다. EKS에서 dev Cluster로 새 Version을 먼저 검증하고 prod를 Upgrade하는 절차를, GKE에서는 Release Channel과 Maintenance Window로 더 명시적으로 관리한다고 이해할 수 있다.
+    
+    GKE Release Channel
+    
+    GKE Autopilot 개요
+    
+2. **GCP 환경에서는 Workload Identity 구성이 명확하다.**
+    
+    `Workload Identity Federation for GKE`는 EKS Pod Identity와 같은 역할을 한다. EKS에서 `fitting-worker`의 ServiceAccount에 SQS 접근 IAM Role을 연결하듯이, GKE에서는 ServiceAccount에 Google Cloud IAM 권한을 연결하여 Cloud Storage·Pub/Sub 같은 GCP API에 접근시킨다. 별도의 장기 Service Account Key를 Pod에 저장하지 않아도 된다. Autopilot에서는 이 기능이 항상 활성화된다.
+    
+    Workload Identity Federation for GKE
+    
+    GKE Workload Identity 구성
+    
 
 **단점**
 
-- etcd 백업·복구와 데이터 정합성에 대한 책임을 직접 부담한다.
-- Kubernetes 인증서 갱신과 버전 업그레이드를 직접 수행해야 한다.
-- Control Plane과 Node 장애를 감지하고 교체하는 자동화가 필요하다.
-- AWS Load Balancer, EBS, VPC CNI, IAM 등 AWS 연동 기능을 별도로 구성해야 한다.
-- dev와 prod에 Cluster를 각각 구성하면 Control Plane 운영 대상도 환경별로 증가한다.
+- EKS Pod에서 같은 AWS VPC의 Private RDS에 접근할 때는 VPC Routing과 Security Group을 사용하면 된다. 반면 GKE는 Google Cloud의 VPC에 있으므로 GCP VPC와 AWS VPC 사이에 HA VPN 또는 전용 연결을 추가해야 한다.
+    - Google Cloud와 AWS 간 HA VPN
+    
+- 애플리케이션의 주요 요청 경로가 `GKE → Cloud 간 Network → AWS RDS·SQS·S3`가 되므로 EKS보다 Network 지연, Egress 비용과 장애 지점이 증가한다.
 
-kubeadm 자체에는 Cluster 이용료가 없지만, 고가용성 구성을 위한 Control Plane EC2, Load Balancer, 스토리지와 운영 인력 비용은 별도로 발생한다. 따라서 kubeadm이 반드시 EKS보다 저렴하다고 볼 수는 없다.
+**현재 서비스 적합성**
 
-#### iii. Amazon EKS
+GKE만 놓고 보면 Autopilot은 EKS Auto Mode의 강한 대안이고, Release Channel은 Kubernetes Upgrade 관리 측면에서 장점이 있다. 그러나 현재 서비스가 GKE로 이동하면서 RDS·SQS·S3·ECR을 AWS에 남겨 두면 GKE의 GCP 연동 장점은 충분히 활용하지 못하고 Cloud 간 연결만 추가된다.
 
-Amazon EKS는 AWS가 Kubernetes Control Plane을 관리하는 서비스이다.
+GKE가 더 자연스러운 구조는 `RDS → Cloud SQL`, `SQS → Pub/Sub`, `S3 → Cloud Storage`, `ECR → Artifact Registry`처럼 주변 계층도 GCP 서비스로 함께 이전하는 경우이다. 현재 범위는 Kubernetes 플랫폼 전환이지 전체 Cloud Migration이 아니므로, 우리 서비스에서는 GKE의 Node 운영 편의보다 Network·Identity·Observability 복잡도가 더 크게 증가한다.
 
-EKS는 Cluster별로 최소 2개의 API Server와 3개의 etcd 인스턴스를 3개 가용 영역에 분산한다. 비정상 Control Plane 인스턴스를 감지하면 필요한 경우 다른 가용 영역에서 교체한다.
+다음 조건에서는 GKE를 재검토한다.
 
-https://docs.aws.amazon.com/eks/latest/userguide/eks-architecture.html
+- 핵심 데이터 및 메시징 계층을 GCP로 이전한다.
+- Vertex AI, TPU 등 GCP 고유 서비스가 핵심 요구가 된다.
+- Multi-cloud를 요구하는 조건이 생긴다.
 
-https://docs.aws.amazon.com/eks/latest/best-practices/control-plane.html
+#### iii. Azure Kubernetes Service(AKS)
+
+AKS는 Microsoft Azure가 제공하는 관리형 Kubernetes 서비스로, EKS의 Azure 버전에 해당한다. EKS가 AWS IAM·VPC·ALB와 연결된다면 AKS는 Microsoft Entra ID·Azure VNet·Azure Load Balancer 및 Application Gateway와 연결된다.
+
+EKS 개념과 대응시키면 다음과 같다.
+
+| AKS 개념 | EKS에서 비슷한 구성 요소 | 역할 |
+| --- | --- | --- |
+| AKS Standard | EKS + Managed Node Group | Node Pool과 Network 설정을 사용자가 세부 조정 |
+| AKS Automatic | EKS Auto Mode | Node provisioning·Scaling·Upgrade와 기본 운영 설정을 더 많이 자동화 |
+| Node Auto Provisioning(NAP) | Karpenter | Pod 요구조건에 맞는 Node VM 종류와 용량을 동적으로 선택 |
+| Microsoft Entra Workload ID | EKS Pod Identity | Pod의 ServiceAccount를 Cloud 권한과 연결 |
+| Microsoft Entra ID·Azure RBAC | AWS IAM·EKS Access Entry | 사용자 인증과 Cluster 접근 권한 관리 |
+| Azure Container Registry(ACR) | Amazon ECR | Container Image 저장소 |
+| Azure Monitor | CloudWatch | Log·Metric 수집 및 관측 |
+
+`AKS Automatic`은 EKS Auto Mode와 비슷한 관리 수준을 목표로 한다. 반대로 `AKS Standard`는 EKS에서 Managed Node Group, Network Add-on과 Upgrade 정책을 직접 선택하는 방식에 가깝다.
 
 **장점**
 
-- Control Plane의 고가용성 구성을 직접 설계하지 않아도 된다.
-- API Server·etcd 장애 감지와 인스턴스 교체를 AWS가 담당한다.
-- Control Plane Load Balancer와 Kubernetes API Endpoint가 기본 제공된다.
-- EKS Pod Identity를 통해 Pod별 AWS IAM 권한을 관리할 수 있다.
-- ECR, ALB, EBS, Secrets Manager, CloudWatch 등 현재 사용 중인 AWS 서비스와 연동하기 쉽다.
-- EKS Auto Mode를 사용하면 Node 공급·패치·교체와 주요 Add-on 관리까지 AWS에 위임할 수 있다.
+- AKS Automatic은 EKS Auto Mode처럼 Node provisioning, Scaling, Upgrade와 주요 System Component의 운영 부담을 줄인다.
+- `Node Auto Provisioning`은 Karpenter와 비슷하게 Pod의 CPU·Memory·GPU, Architecture와 Scheduling 조건에 맞는 VM을 동적으로 준비한다.
+- `KEDA`는 SQS 같은 Queue의 메시지 수를 기준으로 Pod 수를 조절하는 Event-driven Autoscaler이다. 예를 들어 Queue Backlog가 증가하면 `fitting-worker` Pod를 늘릴 수 있다. KEDA는 AKS 전용 기능이 아니며 EKS에도 설치할 수 있지만, AKS에서는 공식적으로 지원되는 확장 선택지로 제공된다.
+    
+    *KEDA(Kubernetes-based Event-Driven Autoscaler) — 외부 이벤트(Kafka, RabbitMQ, Prometheus, AWS SQS 등)의 상태 변화에 따라 파드(Pod)를 자동으로 확장하거나 축소하는 오픈소스 이벤트 기반 오토스케일러
+    
+- `Microsoft Entra Workload ID`는 EKS Pod Identity처럼 Pod별 Cloud 권한을 연결한다. Microsoft Entra ID, Azure RBAC, Azure Policy, Key Vault와 Defender for Containers를 이미 사용하는 조직이라면 인증과 보안 정책을 하나의 Azure 체계로 통합하기 쉽다.
+- 개발 및 실험 환경은 Free Tier를 사용할 수 있고, 운영 환경은 SLA가 포함된 Standard Tier를 선택할 수 있다.
+    - AKS 핵심 개념
+    - AKS Automatic
+    - AKS 확장 방식
+    - AKS 가격 등급
 
 **단점**
 
-- Cluster별 EKS Control Plane 이용료가 발생한다.
-- EKS Pod Identity, ALB, EBS 등 AWS 전용 연동을 사용할수록 AWS 종속성이 증가한다.
-- Control Plane 내부 구성요소를 직접 수정할 수 없다.
-- AWS가 관리하는 Control Plane 내부 인스턴스에 직접 접근할 수 없다.
+- 현재 서비스에는 Azure 또는 Entra 기반 자산이 없다. 따라서 Entra Workload ID와 Azure RBAC이 제공하는 통합의 대상이 없고, 실제 Pod는 계속 AWS S3·SQS 권한을 받아야 한다.
+- EKS에서 Private RDS를 같은 VPC로 연결하는 것과 달리, AKS에서는 Azure VNet과 AWS VPC 사이에 VPN 또는 전용 연결이 필요하다.
+    
+    Azure와 AWS 간 BGP VPN 구성
+    
+- AKS의 Workload ID만으로는 AWS SQS·S3 권한이 생기지 않는다. GKE와 마찬가지로 AWS IAM Federation을 추가해야 하며, ECR Image Pull 인증과 AWS·Azure 양쪽 Log·Metric·비용·장애 대응 체계도 관리해야 한다.
+- Control Plane 등급의 가격만 비교하면 저렴할 수 있으나, Cloud 간 VPN·Egress·이중 관측 및 운영 비용을 포함하면 현재 구조에서 총비용 우위가 보장되지 않는다.
 
-### 2-2. Amazon EKS 도입 근거
+**현재 서비스 적합성**
 
-#### 1. Cluster 운영보다 플랫폼 표준화에 집중한다.
+AKS는 `RDS → Azure Database`, `SQS → Azure Service Bus`, `S3 → Azure Blob Storage`, `ECR → ACR`처럼 주요 서비스가 Azure에 있을 때 자연스럽다. Microsoft Entra ID를 회사 표준 Identity로 사용하는 조직에도 적합하다. 현재 프로젝트에는 해당 전제가 없으므로 AKS Automatic과 KEDA의 장점만으로 Cloud 경계를 하나 더 만들 근거가 부족하다.
 
-V3에서 Kubernetes를 도입하는 주목적은 10개 논리적 워크로드와 dev/prod 환경에서 반복되는 설정을 표준화하는 것이다.
+#### iv. Red Hat OpenShift와 ROSA
 
-```
-인프라 팀
-├─ 공통 Helm Chart 관리
-├─ Argo CD와 GitOps 배포 체계 구성
-├─ Validating Admission Policy(cluster 등록 전 배포 검사) 구성
-├─ Namespace·RBAC·NetworkPolicy 관리
-├─ ResourceQuota와 기본 Resource 정책 관리
-├─ HPA·PDB·Probe 표준 관리
-├─ Secret과 Pod Identity 관리
-└─ 관측·장애 대응 체계 구성
-```
+OpenShift는 EKS·GKE·AKS와 성격이 조금 다르다. EKS가 “관리형 Kubernetes Cluster”를 제공한다면, OpenShift는 Kubernetes 위에 개발·배포·운영 도구까지 묶어서 제공하는 **Application Platform**이다.
 
-kubeadm을 선택하면 여기에 다음 운영 업무가 추가된다.
+현재 설계에 비유하면 다음 기능을 하나의 제품군으로 제공하는 것에 가깝다.
 
 ```
-추가 Cluster 운영 업무
-├─ Control Plane EC2 관리
-├─ API Server Load Balancer 관리
-├─ etcd 백업·복구
-├─ 인증서 갱신
-├─ Control Plane 장애 대응
-├─ Kubernetes 구성요소별 업그레이드
-└─ AWS 연동 Controller 관리
+OpenShift
+≈ Kubernetes
+ + 운영 Web Console
+ + Operator 기반 Add-on 관리
+ + Container Registry 연동
+ + GitOps·CI/CD 기능
+ + Monitoring·정책 관리
+ + Red Hat Enterprise Support
 ```
 
-이는 “반복적인 운영 업무를 줄이고 공통 플랫폼을 만들기 위해 Kubernetes를 도입한다”는 V3의 목적과 모순되는 부분이 생긴다. EKS를 사용하면 Control Plane 운영을 AWS에 위임하고, 인프라 팀은 애플리케이션 팀이 실제로 사용할 배포·보안·관측 표준에 집중할 수 있다.
+AWS에서 OpenShift를 관리형으로 사용하는 서비스가 **Red Hat OpenShift Service on AWS(ROSA)**이다. 따라서 `EKS와 ROSA`를 비교하면 다음과 같다.
 
-> 따라서 EKS의 핵심 가치는 Kubernetes 설치 편의성이 아니라, 제한된 인프라 인력을 Control Plane 유지보수 대신 서비스 운영 표준화에 투입할 수 있다.
-> 
+| 구분 | EKS | ROSA |
+| --- | --- | --- |
+| 기본 성격 | AWS 관리형 Kubernetes | AWS에서 실행되는 관리형 OpenShift Platform |
+| 배포 도구 | Argo CD·GitHub Actions·Helm 등을 직접 조합 | OpenShift GitOps·Pipelines·Operator 생태계 활용 가능 |
+| Registry | ECR을 별도로 사용 | OpenShift Registry 기능과 ECR 등을 선택·연동 |
+| 운영 UI | AWS Console + Kubernetes 도구 | OpenShift Web Console 중심의 통합 경험 제공 |
+| 기술 지원 | AWS Support 범위 | AWS와 Red Hat의 관리·지원 체계 |
+| 비용 구조 | EKS Cluster Fee + AWS Infra | ROSA Service Fee + AWS Infra |
 
-#### 2. Cluster의 고가용성과 장애 복구를 직접 구현할 필요가 없다
+즉, ROSA는 “EKS보다 조금 다른 Kubernetes”라기보다, EKS 위에 우리가 직접 조합하려는 여러 플랫폼 기능을 Red Hat 방식으로 묶어 제공하는 대안이다.
 
-V3에서는 dev와 prod를 별도 Cluster로 운영한다.
+**장점**
 
-kubeadm으로 두 Cluster를 모두 고가용성으로 구성하면 각 Cluster마다 Control Plane Node, etcd, Load Balancer와 백업·복구 체계가 필요하다.
+- Kubernetes Cluster뿐 아니라 Developer Portal, Operator 기반 Add-on 수명주기 관리와 통합 배포·보안 정책을 제공한다. EKS에서 Argo CD, Monitoring Stack, Policy Tool과 운영 UI를 각각 선정하는 작업을 줄일 수 있다.
+- ROSA는 AWS에서 실행되므로 RDS·S3 등 AWS 서비스와 같은 Cloud Network를 사용할 수 있다.
+- ROSA는 AWS STS 기반의 단기 IAM 자격증명으로 Red Hat 관리 영역에 필요한 권한을 부여한다.
+- 다수 팀과 Cluster에 동일한 Developer Experience, 지원 계약과 규정 준수 기준을 강제해야 할 때 EKS보다 상위 수준의 플랫폼 표준을 제공할 수 있다.
+    
+    OpenShift Container Platform 개요
+    
+    ROSA의 AWS STS 구조
+    
+
+**단점**
+
+- AWS Infra 비용 외에 ROSA Service Fee가 추가된다. 2026-10-28 기준 On-demand Worker Service Fee는 4 vCPU당 시간당 USD 0.171이고, ROSA with Hosted Control Planes는 Cluster당 시간당 USD 0.25가 추가된다.
+    
+    ROSA 가격
+    
+- Kubernetes 지식 외에 OpenShift Route, Security Context Constraints(SCC), Operator와 OpenShift Console 등 고유 리소스·운영 방식을 학습해야 하므로 플랫폼 종속성과 학습 범위가 커진다.
+- 이미 GitHub Actions, Argo CD, Helm과 ECR을 사용할 계획이다. 따라서 OpenShift가 제공하는 Pipelines·GitOps·Registry를 도입하면 기존 선택과 역할이 겹치거나, 기존 도구를 OpenShift 방식으로 다시 정리해야 한다.
+
+**현재 서비스 적합성**
+
+ROSA는 GKE·AKS와 달리 AWS 내부 Network를 유지할 수 있다는 점에서 현재 서비스와의 연결성은 좋다. 또한 수십 개 팀과 여러 Cluster가 같은 개발·배포 표준을 사용해야 한다면 EKS에 도구를 하나씩 조합하는 것보다 OpenShift가 유리할 수 있다.
+
+그러나 현재는 6명 팀, 10개 논리적 Workload, dev/prod Cluster 2개 규모이며 GitHub Actions·Argo CD·Helm·ECR 조합도 이미 설계했다. OpenShift 고유 기능이나 Red Hat Enterprise Support가 필수라는 요구도 없다. 따라서 ROSA는 기술적으로 부적합해서가 아니라 **현재 규모와 요구사항에 비해 기능과 비용이 과한 선택**이므로 제외한다.
+
+### 2-3. 현재 서비스 기준 종합 비교
+
+| 비교 항목 | EKS | GKE | AKS | ROSA/OpenShift |
+| --- | --- | --- | --- | --- |
+| Control Plane 관리 | AWS | Google | Microsoft | Red Hat/AWS |
+| Node 운영 축소 옵션 | Auto Mode·Karpenter·MNG | Autopilot | Automatic·NAP | ROSA 관리 모델 |
+| S3·SQS Pod 권한 | EKS Pod Identity로 직접 연결 | 외부 OIDC·AWS STS 별도 구성 | 외부 OIDC·AWS STS 별도 구성 | AWS STS 연동 가능하나 ROSA 권한 체계 추가 |
+| 기존 ECR·ALB 활용 | 공식 Controller 및 AWS 연동 | Cross-cloud 인증 또는 GCP 서비스로 이전 | Cross-cloud 인증 또는 Azure 서비스로 이전 | AWS 자산 활용 가능 |
+| GitHub Actions·Argo CD·Helm 중복 | 낮음 | 낮음 | 낮음 | OpenShift 통합 기능과 일부 중복 |
+| 플랫폼 비용 성격 | Cluster Fee + AWS Infra | Cluster Fee + GCP Infra | Tier + Azure Infra | ROSA Service Fee + AWS Infra |
+| 현재 서비스 적합성 | **높음** | 중간 이하 | 낮음 | 중간 |
+
+GKE의 Autopilot과 Release Channel, AKS Automatic과 KEDA, ROSA의 통합 Application Platform은 각각 명확한 장점이 있다. 그러나 현재 서비스는 SQS, RDS, S3, ECR, IAM과 ALB가 이미 AWS에 구성되어 있다.
+
+GKE 또는 AKS를 선택하면서 이 자산을 유지하면 다음 경계가 추가된다.
+
+```yaml
+GKE 또는 AKS 선택 시
+
+Pod
+ └─ 외부 OIDC Federation
+     └─ AWS STS·IAM
+         └─ S3·SQS
+
+Pod
+ └─ Cloud 간 HA VPN 또는 전용 연결
+     └─ AWS VPC
+         └─ Private RDS
+
+운영 체계
+ ├─ Kubernetes Cloud의 Load Balancer·Log·Metric·비용
+ └─ AWS의 RDS·SQS·S3·IAM·Network·비용
+```
+
+EKS에서는 같은 요구를 다음과 같이 구성할 수 있다.
+
+```yaml
+EKS 선택 시
+
+Pod
+ └─ EKS Pod Identity
+     └─ AWS IAM
+         └─ S3·SQS
+
+Pod
+ └─ AWS VPC·Security Group
+     └─ Private RDS
+
+Ingress 또는 Gateway
+ └─ AWS Load Balancer Controller
+     └─ ALB
+```
+
+따라서 EKS 선택 근거는 단순히 “현재 AWS가 익숙하다” 보다, **워크로드와 데이터 계층 사이의 Network, Identity, Observability 경계를 줄일 수 있다는 점**이 핵심이다.
+
+### 2-4. EKS 도입 근거
+
+#### 1. Cluster 운영보다 플랫폼 표준화에 집중한다
+
+EKS를 사용하면 Control Plane 운영을 AWS에 위임하고, 인프라 팀은 애플리케이션 팀이 실제로 사용할 Helm·GitOps·Admission Policy·RBAC·NetworkPolicy·관측 표준에 집중할 수 있다.
+
+현재 팀에는 Control Plane을 특별하게 수정해야 하는 요구가 없으므로, kubeadm의 높은 자유도보다 관리형 Control Plane이 더 실질적인 이점이다.
+
+#### 2. dev/prod Control Plane의 고가용성과 장애 복구를 직접 구현하지 않는다
+
+kubeadm으로 dev와 prod를 모두 고가용성으로 구성하면 각 Cluster에 Control Plane Node, etcd, Load Balancer와 Backup·복구 체계가 필요하다.
 
 ```
 kubeadm 기준
 
 dev Cluster
 ├─ Control Plane Node 최소 3개
+├─ etcd Backup·복구
 └─ Control Plane Load Balancer
 
 prod Cluster
 ├─ Control Plane Node 최소 3개
+├─ etcd Backup·복구
 └─ Control Plane Load Balancer
 ```
 
-EKS는 Cluster 모두 동일한 관리형 Control Plane 구조를 제공한다. 이에 따라 인프라 팀이 환경마다 다음 항목을 별도로 설계하지 않아도 된다.
+EKS는 두 Cluster에 동일한 관리형 Control Plane 구조를 제공하므로 다음 항목을 환경별로 직접 구축하지 않는다.
 
-- API Server 이중화
+- API Server와 etcd 고가용성
 - Control Plane Load Balancing
 - Control Plane 장애 감지와 교체
 - Control Plane 인스턴스 보안 패치
 
-현재 팀은 Control Plane을 특별하게 수정해야 하는 요구사항이 없으므로, kubeadm의 높은 자유도보다 EKS의 관리형 고가용성이 더 실질적인 이점이 될 수 있다.
+#### 3. 기존 AWS 서비스와 보안 체계를 유지한다
 
-#### 3. 기존 AWS 서비스와 연동하고 보안 정책을 구성하기 용이하다
-
-현재 ALB, ECR, RDS, S3, SQS와 같은 AWS 서비스를 중심으로 V2가 운영중이다. 따라서 Kubernetes를 도입할 때에도 기존 AWS 서비스와의 연결을 안정적으로 유지하고, 워크로드별 접근 권한과 보안 정책을 일관되게 관리할 수 있어야 한다.
-
-Amazon EKS는 Kubernetes 리소스와 AWS 서비스를 연결할 수 있는 관리형 기능과 공식 연동 방식을 제공한다.
-
-| Kubernetes 영역 | 연동 가능한 AWS 기능 |
+| Kubernetes 영역 | 연동할 AWS 기능 |
 | --- | --- |
 | 외부 트래픽 진입 | ALB·NLB |
-| 컨테이너 이미지 | ECR |
-| Pod의 AWS 접근 권한 | IAM Role·**EKS Pod Identity** |
+| Container Image | ECR |
+| Pod의 AWS 접근 권한 | IAM Role·EKS Pod Identity |
 | Secret 관리 | AWS Secrets Manager |
-| 영구 스토리지 | EBS |
+| 영구 Block Storage | EBS |
 | 비동기 작업 | SQS |
-| 로그·Metric·감사 | CloudWatch·CloudTrail |
+| Log·Metric·감사 | CloudWatch·CloudTrail |
 | 사용자 Cluster 접근 | AWS IAM·EKS Access Entry·Kubernetes RBAC |
 
-이를 통해 향후 보안 설계에서 다음과 같은 정책을 구성할 수 있다.
+이를 통해 다음 보안 정책을 구성한다.
 
 - Pod에 장기 Access Key를 저장하지 않고 임시 IAM 자격증명을 사용한다.
-- 워크로드가 필요한 AWS 리소스에만 접근하도록 최소 권한을 적용한다.
-- 사용자와 CI/CD의 Cluster 접근 권한을 AWS IAM과 Kubernetes RBAC으로 구분한다.
-- Secret을 Git이나 컨테이너 이미지에 저장하지 않고 외부 Secret 저장소에서 전달한다.
+- 각 워크로드가 필요한 S3 Bucket, SQS Queue와 Secret에만 접근하도록 최소 권한을 적용한다.
+- 사용자·CI/CD의 Cluster 인증과 Kubernetes 리소스 권한을 IAM 및 RBAC으로 구분한다.
+- Secret을 Git이나 Container Image에 저장하지 않고 외부 Secret 저장소에서 전달한다.
 
-kubeadm으로 구축한 Kubernetes에서도 AWS Controller, CSI Driver, OIDC Provider 등을 직접 구성하면 동일한 연동이 가능하다. 하지만 각 구성요소의 설치, IAM 권한, 인증서, 버전 호환성과 업그레이드를 사용자가 관리해야 한다.
+#### 4. AWS 종속성을 허용하되 범위를 명확히 제한한다
 
-반면 **EKS는 AWS IAM과 Kubernetes를 연결하는 공식 기능과 관리형 연동 방식을 제공하므로, 현재와 같이 AWS 서비스를 중심으로 구성된 환경에서 보안 설정과 운영 책임을 단순화**할 수 있다.
+EKS를 선택하면 Pod Identity, ALB Controller와 EBS CSI 등 인프라 연동 계층에 AWS 종속성이 생긴다. 그러나 Deployment, Service, StatefulSet, HPA, PDB, RBAC, Helm Chart와 Argo CD Application은 표준 Kubernetes 방식으로 유지한다.
 
-### 2-3. 최종 결정
+```
+이식 가능한 영역
+├─ Application Image
+├─ Deployment·Service·StatefulSet
+├─ HPA·PDB·Probe
+├─ RBAC·NetworkPolicy
+├─ Helm Chart
+└─ Argo CD Application
 
-| 판단 기준 | 현재 프로젝트 상황 | 선택 |
-| --- | --- | --- |
-| Cloud 환경 | AWS 중심 | EKS 적합 |
-| Control Plane 커스터마이징 | 특별한 요구 없음 | kubeadm 필요성 낮음 |
-| 인프라 인력 | 제한적 | 관리형 서비스 필요 |
-| 환경 | dev/prod Cluster 운영 | Control Plane 반복 운영 최소화 필요 |
-| AWS 권한 | 워크로드별 S3·SQS·Secret 접근 | EKS Pod Identity 적합 |
-| 운영 목표 | Helm·GitOps·보안·관측 표준화 | EKS 적합 |
-| Multi-cloud 요구 | 현재 없음 | AWS 종속성 수용 가능 |
-
-따라서 V3에서는 kubeadm 대신 Amazon EKS를 선택한다.
-
-> **현재 프로젝트의 핵심 과제는 10개 논리적 워크로드의 배포·권한·자원·보안 정책을 표준화하는 것이다. Amazon EKS를 사용하여 Control Plane 운영을 AWS에 위임하고, 인프라 팀은 Helm·GitOps·Admission Policy·Pod Identity·관측 체계와 같은 애플리케이션 운영 표준에 집중한다.**
-> 
+AWS 교체가 필요한 영역
+├─ EKS Pod Identity와 IAM Role
+├─ AWS Load Balancer Controller 설정
+├─ EBS StorageClass
+├─ AWS Secrets Manager 연동
+└─ CloudWatch·CloudTrail 연동
+```
 
 ## 3. K8s architecture 설계
 
@@ -408,13 +564,24 @@ kubeadm으로 구축한 Kubernetes에서도 AWS Controller, CSI Driver, OIDC Pro
 | Target Group | Service와 ALB 대상 설정 | 트래픽 전달 대상 |
 | Service Auto Scaling | HPA | 실행 단위 수 조절 |
 | Capacity Provider | Auto Mode/Karpenter/Node Group | 컴퓨트 용량 공급 |
-
+- 가이드라인
+    - Cluster
+    - Node / Node Group
+    - Namespace
+    - Deployment
+    - Service
+    - Gateway API / Ingress
+    - ConfigMap / Secret
+    - Storage
+    - Resource Requests / Limits
+    - Probe
+    - Scheduling
+    - Pod Replica
 
 > 본 설계는 **실제 애플리케이션을 마이크로서비스로 재개발하지 않는다**. 현재 FE·BE·AI 리포지토리와 실행 이미지를 유지하면서, 애플리케이션의 기능을 논리적 서비스 단위로 분류한다. EKS에서는 각 논리적 서비스를 별도의 Deployment, Service 및 운영 정책으로 구성하여 향후 실제 MSA 전환을 수용할 수 있는 인프라를 설계한다.
 > 
 
-<img width="2048" height="700" alt="image" src="https://github.com/user-attachments/assets/0e4e531c-53e8-4e8a-9bc0-9eddc4ab04b2" />
-
+<img width="2000" height="700" alt="image" src="https://github.com/user-attachments/assets/a7e8a857-c38b-4244-b2ed-bcbf9cbfe209" />
 
 ### 3-1. 워크로드 분리
 
@@ -818,8 +985,6 @@ AWS 권한 단위 → ServiceAccount + Pod Identity
 
 #### i. Dev-Prod는 EKS Clsuter 단위로 분리
 
-**Dev Cluster 도입 근거**
-
 - V3에서 새로 도입되는 Kubernetes 동작을 검증
     
     https://docs.aws.amazon.com/eks/latest/best-practices/scale-workloads.html
@@ -839,9 +1004,46 @@ AWS 권한 단위 → ServiceAccount + Pod Identity
     - RDS·Redis 인스턴스 크기
     - HPA max replica
 
-#### ii. Namespace 구분 — 도메인별 NS
+**예상 비용**
 
-각 환경 클러스터에 다음 NS를 둔다.
+- Dev: 3주, `t4g.large` 2대
+- Prod: 2주, `t4g.large` 3대
+- 환경별 EKS Cluster·ALB·NAT Gateway 1개
+- On-Demand, Node당 gp3 30GB
+
+위와 같은 상황 가정 시, 대략적으로 비용이 다음과 같이 계산된다.
+
+| 항목 | 예상 비용 |
+| --- | --- |
+| EKS Cluster 2개 | USD 84 |
+| Worker Node | USD 168 |
+| ALB·Public IPv4 | USD 34 |
+| NAT Gateway·100GB 처리 | USD 60 |
+| EBS | USD 8 |
+| **합계** | **약 USD 353, 약 49만 원** |
+
+Prod에서 NAT Gateway를 AZ마다 배치하면 약 **USD 428, 약 60만 원**까지 증가한다. 이외에도 RDS, Redis, S3, SQS 등의 비용이 추가되므로 최소 **50~60만원 정도의 비용이 예상**된다.
+
+**비용 절감 방법**
+
+1. Dev worker 워크로드에 Spot Instance 활용
+    
+    
+    | 구분 | On-Demand | Spot |
+    | --- | --- | --- |
+    | 가격 | 정상 가격 | On-Demand보다 저렴 |
+    | AWS의 강제 회수 | 없음 | 가능 |
+    | 회수 알림 | 해당 없음 | 일반적으로 약 2분 전 알림 |
+    | 적합한 작업 | 중단되면 안 되는 API | 중단 후 재시작 가능한 작업 |
+    
+    *Spot — AWS의 남는 EC2 용량을 할인된 가격으로 사용하는 방식. 저렴하지만 AWS가 회수해 갈 수 있음
+    
+
+1. NAT Gateway 줄이기
+    - Dev는 NAT Gateway 1개만 사용
+    - Prod만 가용성 요구에 따라 AZ별 배치
+
+1. 환경별 ALB 1개만 설정(Ingress Controller로 ALB를 사용할 경우)
 
 ```
 EKS Cluster
@@ -955,92 +1157,225 @@ https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
 
 ### 3-3. 요청 흐름 및 라우팅
 
-#### 1. 환경별 Public ALB
+#### i. Gateway API
 
-```
-Dev
-Route 53
-→ Dev Public ALB
-→ lookddak-dev EKS Cluster
+**요구사항**
 
-Prod
-Route 53
-→ Prod Public ALB
-→ lookddak-prod EKS Cluster
-```
+- R1. 단일 도메인 경로 기반 분기 (서비스 5개)
+- R2. 장시간 SSE (chat-api, fitting-api 알림)
+- R3. 외부 Webhook 수신
+- R4. CloudFront·WAF 앞단 유지
+- R5. 도메인 NS별 라우팅 소유권 분리
+- R6. 클러스터 이전 시 라우팅 규칙 재작성 없음 (이식성)
 
-- 현재 외부 트래픽은 모두 HTTP·HTTPS이며, 하나의 ALB가 호스트와 경로를 기준으로 여러 Kubernetes Service에 요청을 전달 할 수 있다.
-- 같은 host에서 **경로 기반 분기 구조**에 적합
-    
-    ```
-    https://<service-domain>/
-    https://<service-domain>/bff/*
-    https://<service-domain>/api/v1/*
-    https://<service-domain>/webhooks/*
-    ```
-    
+#### A. NodePort
 
-#### 2. Ingress 사용해 ALB 구성
+1. **경로 규칙이 K8s 밖에 있다**
+    - 경로 추가·변경이 Terraform(인프라 레포) 변경이 된다. 도메인 팀이 자기 경로를 소유할 수 없고(R5 ✗), GitOps 배포 흐름에서도 빠진다.
+    - GKE·kubeadm으로 옮기면 ALB 규칙 전체를 다시 작성해야 한다.
+2. **ALB가 Pod가 아니라 노드를 본다**
+    - Target Group에는 노드가 등록된다. 노드가 오토스케일로 늘고 줄 때마다 모든 Target Group(서비스 수만큼)에 등록·해제를 맞춰야 한다.
+    - 헬스체크가 노드:포트 기준이라 Pod readiness를 ALB가 모른다. 롤링 배포 중 종료되는 Pod로 요청이 가거나, SSE 연결이 정리 없이 끊길 수 있다.
+3. **불필요한 hop과 AZ 간 트래픽**
+    - 요청을 받은 노드에 Pod가 없으면 kube-proxy가 다른 노드(다른 AZ일 수 있음)로 다시 보낸다 → 지연과 AZ 간 전송 비용.
+4. **포트·보안그룹 관리**
+    - 서비스마다 30000~32767 포트를 할당·관리하고, 노드 SG를 ALB에 대해 그 범위로 열어야 한다.
 
-```
-Ingress
-  ↓
-EKS의 AWS Load Balancing 기능
-  ↓
-ALB Listener·Rule·Target Group 생성
-```
+Ingress·Gateway Controller가 **자동으로 해 주는 일(규칙 생성, 대상 등록, Pod 단위 라우팅)을 사람이 K8s 밖에서 수동으로 하는 구조**다.
 
-*Gateway API VS Ingress
+#### B. Service LoadBalancer
 
-- **Ingress**: 단순한 방식. 호스트·경로 기반 라우팅에 적합
-- **Gateway API**: Ingress를 개선한 최신 방식. 역할 분리, 여러 프로토콜, 복잡한 라우팅 정책에 더 적합
+1. **경로 규칙이 K8s 밖에 있다** — A의 1번 문제가 그대로 남는다(R5, R6 ✗).
+2. **비용과 구성 증가**
+    - 환경마다 ALB 1개 + 5개. LB마다 시간당 고정 요금이 붙고, 서비스가 늘 때마다 NLB와 앞단 규칙이 같이 늘어난다.
+3. **장애 지점·타임아웃 이중화**
+    - 요청이 LB를 두 번 거친다. SSE를 위해 ALB idle timeout과 NLB idle timeout을 둘 다 맞춰야 하고, 어느 쪽이 연결을 끊었는지 추적하기 어렵다.
 
-현재 필요한 것은 `/api/v1/chat-rooms/*`, `/api/v1/products/*`처럼 **URL 경로에 따라 Service를 나누는 기본 라우팅이다.**
+#### C. Ingress
 
-| EKS 운영 방식 | Ingress | Gateway API |
+1. **어노테이션 과부하**: 스펙은 호스트·경로·TLS뿐. idle timeout(SSE), 헬스체크, draining, 인증서, WAF, 헤더 조건, 우선순위가 전부 문자열 어노테이션이라 검증되지 않는다.
+2. **이식성 부재**: 같은 의도를 Controller마다 다른 어노테이션으로 쓴다 (`alb.ingress.kubernetes.io/...` vs `nginx.ingress.kubernetes.io/...`). Controller를 바꾸면 재작성.
+3. **거버넌스 부재**: ALB 설정(인증서, WAF)과 경로가 한 리소스. RBAC로 필드 단위 권한을 나눌 수 없다.
+4. **Namespace 문제**:
+    - Ingress는 자기 NS의 Service만 참조 → NS마다 Ingress, ALB를 하나로 합치려면 `group.name` 어노테이션(AWS 전용).
+    - `group.name`은 문자열이라 아무 NS나 합류해 다른 도메인 경로를 가로챌 수 있다.
+    - 우선순위를 `group.order` 숫자로 사람이 관리 (`/*`가 앞서면 모든 API가 web-bff로).
+    - 그룹 내 Ingress 하나의 오류가 그룹 전체 반영을 멈출 수 있다.
+
+#### D. Gateway API
+
+1. **경로 규칙이 K8s 안에 있다**
+    - 경로는 각 도메인 NS의 HTTPRoute로 선언한다. 도메인 팀이 자기 경로를 소유하고(R5), GitOps 배포 흐름에 함께 포함된다.
+    - 클러스터를 옮겨도 HTTPRoute는 그대로 쓰고, 앞단 LB만 교체한다(R6).
+2. **Pod 단위로 라우팅한다**
+    - Controller가 Service의 EndpointSlice를 보고 Pod로 직접 보낸다. readiness가 반영되어 종료 중인 Pod로 요청이 가지 않는다.
+    - 노드 포트·kube-proxy를 거치지 않아 불필요한 hop이 없고, 노드 증감에 따른 대상 등록 작업도 없다.
+3. **LB는 1개다**
+    - Gateway Controller 앞에 LB 1개만 둔다. 서비스가 늘어도 HTTPRoute만 추가하고 LB는 늘지 않는다.
+    - LB 계층이 하나라 SSE timeout을 맞출 지점이 단순하다.
+4. **라우팅 설정이 표준 필드다**
+    - 경로·헤더·쿼리 매칭, 리다이렉트, 리라이트, 가중치 분할이 스펙 필드라 검증되고, Controller를 바꿔도 HTTPRoute를 다시 쓰지 않는다.
+5. **역할별로 리소스가 나뉜다**
+    - LB 설정(리스너, 인증서)은 Gateway(`platform-system`, 인프라 팀), 경로는 HTTPRoute(도메인 NS, 도메인 팀).
+    - RBAC로 도메인 팀은 HTTPRoute만 수정하게 하면 LB 설정에 손댈 수 없다.
+6. **Namespace 간 연결이 표준이다** 
+    - 각 NS의 HTTPRoute가 `parentRefs`로 공용 Gateway에 붙는다. 벤더 어노테이션이 필요 없다.
+    - Gateway의 `allowedRoutes`로 연결 가능한 NS를 제한한다(허용되지 않은 NS의 Route는 거부).
+    - 우선순위는 스펙의 매칭 규칙(더 구체적인 경로 우선)으로 정해져 숫자 관리가 필요 없다.
+    - 잘못된 Route는 해당 Route의 `status`에만 표시되고 다른 도메인 경로에는 영향이 없다.
+
+#### 최종 결론
+
+**Gateway API를 사용한다.**
+
+- NodePort와 Service LoadBalancer는 URL을 보지 않는 L4 방식이라, 경로 분기를 K8s 밖에서 해야 한다. 이 경우 도메인 팀이 경로를 소유할 수 없고, 클러스터를 옮길 때 규칙을 다시 써야 한다.
+- Ingress는 경로 분기를 K8s 안으로 가져오지만, 대부분의 설정이 Controller 전용 어노테이션이다. LB 설정과 경로가 한 리소스에 섞여 있어, 도메인별 Namespace 구조에서 소유권을 통제할 수 없다.
+- Gateway API는 **LB 설정(Gateway, 인프라 팀)과 경로(HTTPRoute, 도메인 팀)를 표준 리소스로 분리**한다. 도메인별 Namespace를 권한 경계로 삼는 설계를 진입점까지 그대로 이어 간다.
+- 라우팅 규칙이 표준 필드로만 작성되므로, Controller나 클러스터(GKE, kubeadm)를 바꿔도 HTTPRoute는 그대로 유지된다.
+
+#### ii. Gateway Controller
+
+| 후보 | 장점 | 현재 서비스에서의 판단 |
 | --- | --- | --- |
-| EKS Auto Mode 내장 기능 | 지원 | 현재 미지원 |
-| Managed Node Group + AWS Load Balancer Controller 직접 운영 | 지원 | 지원 |
+| AWS Load Balancer Controller + ALB | AWS 관리형, 운영 부담이 가장 낮음 | AWS L7 기능에 대한 종속성이 큼 |
+| Traefik | Gateway API 지원, 설정이 비교적 단순하고 Streaming 처리 가능 | **현재 서비스에 적합** |
+| Envoy Gateway | 세밀한 Traffic Policy와 높은 확장성 | **현재 서비스에 적합** |
+| Kong | 인증·Rate Limit·API Key 등 API Gateway 기능 제공 | 외부 API Platform이 아니므로 과도함 |
+| HAProxy | 고성능 HTTP·TCP Proxy | 현재 요구에서 Traefik보다 명확한 추가 이점이 없음 |
+| ingress-nginx | 사용 사례가 많고 익숙한 구조 | 2026년 3월 공식 유지보수 종료로 제외 |
 
-Ingress는 Auto Mode와 Managed Node Group 양쪽에서 사용할 수 있음
+Community `ingress-nginx`는 2026년 3월 이후 보안 패치와 Bug Fix가 제공되지 않으므로 신규 Controller 후보에서 제외한다. Ingress NGINX Retirement 공지
 
+Kong은 기본적인 Ingress Routing뿐 아니라 Gateway 단계에서 인증, 사용자별 Rate Limiting과 API 사용량 관리 기능을 제공한다. 이러한 기능은 여러 외부 Client나 Partner에게 API를 제공할 때 특히 유용하다. 현재 서비스는 자체 Web Client만 API를 사용하고 Spring 애플리케이션에서 사용자 인증을 처리하므로, Kong의 API 관리 기능을 활용할 요구가 적다.
+
+**Trafik VS Envoy Gateway**
+
+| 비교 항목 | Traefik | Envoy Gateway |
+| --- | --- | --- |
+| 기본 구조 | Traefik Pod가 설정 감시와 Proxy 역할 수행 | Envoy Gateway가 설정을 관리하고 별도 Envoy Proxy가 요청 처리 |
+| Gateway API | 지원 | 지원 |
+| Path Routing·SSE | 지원 | 지원 |
+| 설치·설정 | 비교적 단순 | 관리 개념이 더 많음 |
+| Traffic Policy | 일반적인 Middleware 제공 | Retry·Circuit Breaker·Rate Limit 등 세밀한 제어 |
+| 적합한 규모 | 소규모·중간 규모 서비스 | 복잡한 API·대규모 Platform |
+| 현재 서비스 적합성 | **높음** | 사용 가능하지만 현재는 기능이 과함 |
+
+최종 Gateway Controller로 **Envoy Gateway**를 사용한다. Envoy Gateway는 다음 두 부분으로 구성된다.
+
+- Envoy Gateway Controller — Gateway, HTTPRoute 등의 설정을 읽어서 Envoy 설정으로 변환
+- Envoy Proxy — 실제 사용자 요청을 받아 Service로 전달
+    
+    https://gateway.envoyproxy.io/docs/concepts/
+    
+
+현재 필요한 Path 기반 라우팅과 SSE만 보면 Traefik도 충분하다. 따라서 **Traefik이 현재 서비스에 맞지 않아서 제외하는 것은 아니다.** 다만 V3 이후 다음 요구가 추가될 가능성을 고려하면 Envoy Gateway가 더 유리하다.
+
+- 특정 API에만 Rate Limit 적용
+- 장애가 발생한 Service에 대한 Retry·Timeout 정책
+- 신규 버전으로 일부 트래픽만 전달하는 가중치 기반 라우팅
+- Gateway와 Route별 Metrics·Access Log·Tracing 수집
+- Gateway 전체 정책과 도메인별 정책의 분리
+
+Envoy Gateway는 이러한 기능을 `HTTPRoute`와 `BackendTrafficPolicy` 같은 Kubernetes 리소스로 관리할 수 있다. 예를 들어 플랫폼 팀은 Gateway 전체의 Rate Limit을 설정하고, 각 도메인은 자신의 Route에 더 세부적인 제한을 설정할 수 있다.
+
+https://gateway.envoyproxy.io/docs/concepts/gateway_api_extensions/backend-traffic-policy/
+
+https://gateway.envoyproxy.io/docs/tasks/traffic/global-rate-limit/
+
+#### iii. 최종 외부 요청 흐름
+
+Envoy Gateway를 사용하면 ALB가 직접 Path Routing을 수행하지 않는다.
+
+```yaml
+사용자
+  ↓
+Route 53
+  ↓
+Public NLB
+  ↓
+Envoy Proxy
+  ↓
+Gateway API HTTPRoute
+  ↓
+Kubernetes Service
+  ↓
+Pod
 ```
-Public ALB
-├─ lookddak-web Ingress
-│  ├─ /* → web-bff
-│  └─ /bff/* → web-bff
-│
-├─ lookddak-identity Ingress
-│  ├─ /api/v1/auth/* → identity-api
-│  ├─ /api/v1/members/* → identity-api
-│  └─ /api/v1/full-body-image/* → identity-api
-│
-├─ lookddak-chat Ingress
-│  └─ /api/v1/chat-rooms/* → chat-api
-│
-├─ lookddak-commerce Ingress
-│  ├─ /api/v1/products/* → commerce-api
-│  └─ /api/v1/wishlists/* → commerce-api
-│
-└─ lookddak-fitting Ingress
-   ├─ /api/v1/fitting-candidates/* → fitting-api
-   ├─ /api/v1/fitting-jobs/* → fitting-api
-   ├─ /api/v1/fitting-results/* → fitting-api
-   ├─ /api/v1/notifications/* → fitting-api
-   └─ /webhooks/vton/* → vton-orchestrator
+
+NLB는 외부 트래픽을 EKS 내부의 Envoy Proxy로 전달하는 **L4 진입점 역할**을 한다. Host·Path 구분, Timeout, Rate Limit과 같은 L7 처리는 Envoy가 담당한다. ALB와 Envoy를 함께 사용하면 ALB와 Envoy가 모두 L7 Routing을 수행하는 중복 구조가 된다. 따라서 Envoy Gateway를 선택한 경우 ALB 대신 NLB를 앞에 두고, 실제 HTTP Routing은 Envoy가 담당하도록 한다.
+
+EKS에서는 Envoy Proxy 앞에 `LoadBalancer` 타입 Service를 생성하고, AWS Load Balancer Controller가 이를 감지해 NLB를 생성한다. `Ingress`를 생성하면 ALB가 만들어지지만, `LoadBalancer` 타입 Service를 생성하면 NLB가 만들어진다.
+
+AWS Load Balancer Controller 동작
+
+```yaml
+platform-system
+└─ Gateway
+   ├─ web/HTTPRoute
+   ├─ identity/HTTPRoute
+   ├─ chat/HTTPRoute
+   ├─ commerce/HTTPRoute
+   └─ fitting/HTTPRoute
 ```
 
-공유 ALB의 전체 경로 정책은 인프라 팀이 관리하고, 각 제품 도메인은 자신의 Namespace에 있는 Service만 변경할 수 있도록 한다.
+가상 피팅 작업은 Envoy Gateway를 통과하는 장시간 HTTP 요청으로 처리하지 않는다. 외부 VTON 처리가 오래 걸리거나 일시적으로 실패할 수 있으므로 기존 SQS 기반 비동기 구조를 유지한다. Envoy Gateway는 작업 등록 요청과 결과 조회, SSE 알림 연결만 처리한다.
 
-#### 3. 외부 Service와 내부 Service 구분
+#### iv. SSE 처리
 
-- 외부 요청 받는 service — Ingress 경로에 연결
-- 내부 전용 service — Ingress에 연결X
-    - 내부 동기 통신은 Kubernetes Service DNS를 사용
+Envoy도 SSE를 처리할 수 있다. 다만 Envoy Proxy의 기본 request timeout은 15초이므로, SSE 경로에는 timeout을 해제해야 한다. `chat-api`와 `fitting-api`의 SSE Route에는 다음과 같이 `request: "0s"`를 설정한다.
 
-#### 4. 가상 피팅은 SQS 기반 비동기 경로를 사용 유지
+Envoy Gateway HTTP Timeout
 
-- 가상 피팅은 즉시 응답을 완료하는 HTTP 요청이 아니라 외부 VTON 처리 완료까지 기다려야 하는 장시간 작업
+timeout만 해제하면 연결이 끊어진 상태를 늦게 감지할 수 있으므로, 애플리케이션에서는 일정 간격으로 SSE heartbeat를 전송한다.
+****
+
+#### v. 외부 Service 및 내부 Service 구분
+
+- 외부 요청을 받는 Service는 `HTTPRoute`에 연결한다.
+- 내부 전용 Service는 `HTTPRoute`에 연결하지 않는다.
+- 내부 Pod 간 동기 통신은 Kubernetes Service DNS를 사용한다.
+
+```yaml
+외부 통신
+Client → NLB → Envoy → HTTPRoute → Service
+
+내부 통신
+Pod → Kubernetes Service DNS → Service → Pod
+```
+
+#### vi. CNI 및 Pod Network
+
+1. CNI
+    
+    KS Cluster의 CNI로 `Amazon VPC CNI`를 사용하고, Self-managed 방식이 아니라 Amazon EKS Add-on으로 관리한다.
+    
+    ```yaml
+    EKS Cluster
+    ├─ Managed Node Group
+    │  └─ aws-node DaemonSet
+    │
+    └─ Karpenter Node
+       └─ aws-node DaemonSet
+    ```
+    
+    Amazon VPC CNI는 각 EC2 Node에서 `aws-node` **DaemonSet**으로 실행되며, Pod에 VPC의 Private IP를 직접 할당한다.
+    
+    현재 서비스는 다음 AWS 자원과 같은 VPC 안에서 통신해야 한다.
+    
+    - NLB
+    - RDS
+    - S3·SQS VPC Endpoint
+    - NAT Gateway
+    - Karpenter가 생성하는 EC2 Node
+    
+    따라서 별도의 Overlay Network를 구성하는 CNI보다 AWS VPC와 직접 연결되는 Amazon VPC CNI가 현재 구조에 적합하다.
+    
+    EKS Add-on으로 관리하면 CNI 설치·버전 호환성·업그레이드를 EKS Add-on 수명주기에 맞춰 관리할 수 있다.
+    
+    근거:
+    
+    - Amazon EKS VPC CNI
+    - EKS Add-on으로 제공되는 VPC CNI
 
 ### 3-4. 워크로드별 K8s 리소스 모델
 
@@ -1294,8 +1629,6 @@ Spring API의 Startup Probe는 EKS-dev에서 시작시간 p99가 30초를 초과
 
 `fitting-worker`는 Service가 없어 Readiness 실패로 트래픽을 차단할 대상이 없으므로 Liveness만 적용한다. `price-crawler`는 Probe 대신 종료 코드, `backoffLimit`, 마지막 성공 시각으로 실행 성공 여부를 판단한다.
 
-**Endpoint와 외부 의존성**
-
 | 런타임 | Liveness | Readiness |
 | --- | --- | --- |
 | Spring Boot | `/actuator/health/liveness` | `/actuator/health/readiness` |
@@ -1421,251 +1754,150 @@ maxReplicas
 
 ### 3-7. Node 및 Scheduling
 
-> ”V3에서는 **EKS Auto Mode가 Pod의 요청 자원을 기준으로 Node를 자동 공급·회수**하도록 한다. Node Pool은 처음부터 세분화하지 않고 `system`과 `general-purpose` 두 개로 시작한다. 모든 애플리케이션 Pod는 `general-purpose`에 배치하고, 동일 워크로드의 Pod는 서로 다른 Node와 AZ에 분산한다. AI 전용 Node Pool은 부하 테스트에서 자원 경합이나 GPU 필요성이 확인될 때 추가한다.”
+> V3에서는 EKS Auto Mode 대신 **Managed Node Group과 Self-managed Karpenter를 함께 사용**한다. 고정된 소규모 Managed Node Group에는 Karpenter와 필수 시스템 구성요소를 배치하고, 애플리케이션 Node는 Karpenter가 Pod의 자원 요청에 따라 생성·제거한다. 이를 통해 Pod 기반 Node 확장과 비용 최적화를 유지한다.
 > 
 
 #### i. Node 공급 방식
 
-EKS에서 Pod를 실행하려면 Worker Node가 필요하다. 차이는 **Node를 어떤 기준으로 생성하고, 누가 Node 관리 도구를 운영하는가**이다.
-
-| 비교 항목 | Managed Node Group | Karpenter | EKS Auto Mode |
+| 비교 항목 | Managed Node Group + Cluster Autoscaler | Managed Node Group + Karpenter | EKS Auto Mode |
 | --- | --- | --- | --- |
-| Node 생성 방식 | 미리 정한 Node Group을 ASG로 확장·축소 | Pending Pod의 자원 요구사항에 맞는 EC2를 동적으로 생성 | Karpenter 기반으로 필요한 EC2를 AWS가 동적으로 생성 |
-| 주요 설정 | 인스턴스 유형, 최소·최대 Node 수 | NodePool, 인스턴스 조건, Spot 정책 | NodePool, NodeClass, 허용 인스턴스 조건 |
-| 운영 책임 | AWS가 Node Group을 관리하고, 사용자가 Cluster Autoscaler와 용량 정책 관리 | 사용자가 Karpenter 설치·IAM·업그레이드·장애 대응 | AWS가 Karpenter, Node, CNI, Load Balancing, Storage 등을 관리 |
-| 비용 최적화 | 정해진 Node Group 범위에서 확장하므로 유휴 자원이 생길 수 있음 | 다양한 인스턴스와 Spot을 선택하고 불필요한 Node를 통합 가능 | Karpenter 방식의 Node 선택·통합을 AWS가 관리 |
-| 제어 범위 | 높음 | 가장 높음 | 상대적으로 낮음 |
-| Node 접근 | OS·AMI 선택 및 SSM 접근 가능 | Custom AMI 등 세부 설정 가능 | Bottlerocket 기반, SSH·SSM 직접 접근 불가 |
-| 추가 비용 | EC2 비용 | EC2 비용 | EC2 비용 + Auto Mode 관리 수수료 |
-| 적합한 경우 | 필요한 Node 사양이 고정적이고 직접 제어가 필요한 경우 | Kubernetes 운영 경험이 있고 세밀한 비용·Node 정책이 필요한 경우 | 운영 인력이 적고 Node와 Add-on 관리를 AWS에 위임하려는 경우 |
+| Node 생성 방식 | 미리 만든 Node Group의 수를 조절 | Pending Pod에 맞는 EC2를 직접 선택 | Karpenter 기반으로 AWS가 EC2를 선택 |
+| 사전 Node Group 구성 | 필요 | 애플리케이션용은 불필요 | 불필요 |
+| 운영 책임 | Node Group과 Autoscaler를 직접 관리 | Karpenter 설치·업그레이드·IAM 관리 | AWS가 대부분 관리 |
+| 인스턴스 선택 | Node Group에 지정한 유형으로 제한 | 여러 인스턴스 중 Pod에 적합한 유형 선택 | AWS 관리 범위 내에서 자동 선택 |
+| Node 통합 | 제한적 | 유휴·저활용 Node 통합 가능 | AWS가 자동 수행 |
+| 이식성 | Cluster Autoscaler 자체는 여러 Cloud 지원 | `NodePool` 개념은 재사용 가능하지만 `EC2NodeClass`는 AWS 전용 | 가장 낮음 |
+| 추가 관리 비용 | 없음 | Auto Mode 관리 수수료 없음 | Auto Mode Node 관리 수수료 발생 |
+| 운영 난이도 | 중간 | 높음 | 가장 낮음 |
+| 현재 서비스 적합성 | 가능하지만 Node Group이 늘어날 수 있음 | **트래픽 변화와 종속성 완화의 균형이 가장 좋음** | 편리하지만 AWS 관리 영역이 넓음 |
+
+Cluster Autoscaler는 여러 Cloud Provider를 지원하지만, 미리 생성된 Node Group 안에서만 Node를 늘리고 줄일 수 있다. 반면 Karpenter는 **Pod의 requests, AZ, 아키텍처, 용량 유형을 확인해 조건을 충족하는 Node를 직접 선택**한다.
+
+https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/
+
+| 항목 | Self-managed Karpenter | EKS Auto Mode |
+| --- | --- | --- |
+| Karpenter Controller 운영 | 인프라 팀 | AWS |
+| 설치·업그레이드 | 인프라 팀 | AWS |
+| IAM 권한 | 인프라 팀 설정 | AWS 관리 범위 |
+| Node 정책 | 세부 설정 가능 | AWS가 제공하는 범위에서 설정 |
+| AMI·Node 구성 | 더 많이 제어 가능 | AWS 관리형 설정 사용 |
+| 장애 대응 | 인프라 팀 | AWS 관리 |
+| 제어권 | 높음 | 상대적으로 낮음 |
+
+#### ii. 최종 선택: Managed Node Group + Karpenter
+
+다음과 같은 혼합 구조를 사용한다.
 
 ```yaml
 Managed Node Group
-→ 미리 만든 Node Group의 크기를 조절
+└─ 항상 유지되는 시스템 Node
+   ├─ Karpenter Controller
+   ├─ CoreDNS
+   ├─ Metrics Server
+   └─ 기타 필수 Controller
 
 Karpenter
-→ Pod 요구사항을 보고 필요한 Node를 직접 선택·생성
-→ Karpenter 자체는 사용자가 운영
-
-EKS Auto Mode
-→ Pod 요구사항을 보고 필요한 Node를 선택·생성
-→ Karpenter와 주요 Cluster 구성요소를 AWS가 운영
-```
-
-Node 공급 방식으로 **EKS Auto Mode**를 사용한다.
-
-```yaml
-트래픽 증가
-→ HPA가 Pod replica 증가
-→ 기존 Node에 배치할 자원 부족
-→ Pod가 Pending 상태
-→ EKS Auto Mode가 Pod의 requests와 배치 조건 확인
-→ 조건을 충족하는 EC2 Node 자동 생성
-→ 새 Node에 Pod 배치
-```
-
-반대로 Pod가 감소하여 Node가 비면 EKS Auto Mode가 Pod를 다른 Node로 재배치하고 불필요한 Node를 제거한다.
-
-EKS Auto Mode는 Karpenter 기반 Node Auto Scaling뿐 아니라 Node OS, 보안 패치, 로드밸런서, Pod 네트워크, EBS CSI 등의 구성요소를 AWS가 관리한다.
-
-https://docs.aws.amazon.com/eks/latest/userguide/automode.html
-
-LookDDak은 평균 96 RPS와 Peak 672 RPS의 차이가 크고, 이후 874 RPS까지 검증할 예정이다. 따라서 고정된 Node 수를 계속 유지하는 방식보다 Pod 수요에 따라 Node가 증감하는 방식이 적합하다.
-
-단, Auto Mode에는 관리 비용이 추가되고 Node에 SSH·SSM으로 직접 접근할 수 없다. 따라서 Node 내부를 직접 변경해야 하는 요구가 생긴다면 Managed Node Group 또는 직접 관리하는 Karpenter를 다시 검토한다.
-
-**Node 수는 고정하지 않는다.**
-
-최소 Pod와 각 Pod의 resource request에 따라 필요한 Node가 자동으로 생성하는 방식을 사용한다. 
-
-```yaml
-Node가 수용해야 하는 최소 자원
-= Σ(워크로드별 minReplicas × Pod resource requests)
-+ Kubernetes 및 플랫폼 구성요소 자원
-```
-
-최대 Node 용량은 앞 단계의 HPA의 `maxRepicas`를 결정한 후 계산한다.
-
-```yaml
-Node Pool 최대 자원
-= Σ(워크로드별 maxReplicas × Pod resource requests)
-+ 시스템 여유 자원
-```
-
-#### ii. Node Pool 구분
-
-최초 구성은 두 개의 Node Pool만 사용한다.
-
-```yaml
-general-purpose
+└─ 필요할 때 생성되는 애플리케이션 Node
    ├─ web-bff
-   ├─ identity-api
-   ├─ chat-api
-   ├─ commerce-api
-   ├─ fitting-api
-   ├─ fitting-worker
-   ├─ chat-ai
-   ├─ vton-orchestrator
-   ├─ body-image-validator
-   ├─ price-crawler
-   ├─ Argo CD
-   └─ Prometheus, Grafana, Loki
+   ├─ 각 도메인 API
+   ├─ Worker·Batch
+   ├─ Envoy Proxy
+   └─ 관측 도구
 ```
 
-EKS Auto Mode는 기본적으로 `system`과 `general-purpose` Node Pool을 제공한다.
+Karpenter Controller 자체를 Karpenter가 생성한 Node에만 배치하면 해당 Node가 없을 때 새로운 Node를 생성할 주체도 사라지는 순환 문제가 생긴다. 따라서 Karpenter Controller는 고정된 Managed Node Group에서 실행한다. 
 
-- `system`: `CriticalAddonsOnly` Taint가 적용되어 클러스터 핵심 Add-on을 배치한다.
-- `general-purpose`: 일반 애플리케이션을 실행하며 C·M·R 계열, 5세대 이상, AMD64 On-Demand 인스턴스를 사용한다.
-    
-    https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html
-    
+https://docs.aws.amazon.com/eks/latest/best-practices/karpenter.html
 
-**처음부터 AI 전용 Node Pool을 생성하지 않는다.**
+Managed Node Group은 EKS가 EC2 등록, 업데이트와 종료 시 Pod drain 등의 Node 수명주기를 관리한다. 별도의 Managed Node Group 이용료는 없으며 EC2와 EBS 등의 실제 AWS 자원 비용만 발생한다.
 
-| 워크로드 | 주요 처리 |
-| --- | --- |
-| `chat-ai` | 외부 LLM 호출과 Streaming |
-| `vton-orchestrator` | SQS 소비와 외부 VTON API 조율 |
-| `body-image-validator` | 로컬 이미지 검증·배경 제거 |
+https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html
 
-현재 AI 워크로드는 위와 같은데, `chat-ai`와 `vton-orchestrator`는 직접 대규모 모델을 추론하기보다 외부 서비스를 호출하는 오케스트레이션 성격이 강하므로 GPU Node가 필요하지 않다.
+**Karpenter 선택 근거**
 
-V3에서도 AI 모델의 GPU 추론은 EKS 내부가 아니라 외부 서버리스 GPU 플랫폼인 Modal에서 수행한다. EKS의 `chat-ai`와 `vton-orchestrator`는 Modal 호출, Streaming, SQS 메시지 처리 및 결과 전달을 담당하는 오케스트레이션 워크로드이므로 EKS GPU Node가 필요하지 않다. 
+LookDDak은 평균 96 RPS와 Peak 672 RPS의 차이가 크며, 이후 874 RPS까지 검증할 예정이다.  현재 서비스에서 Karpenter를 선택하는 이유는 다음과 같다.
 
-`body-image-validator`도 현재 CPU 기반으로 실행하므로 초기에는 모든 AI 워크로드를 `general-purpose` Node Pool에 배치한다. 추후 GPU 추론을 EKS 내부로 이전하거나 CPU·메모리 자원 경합이 확인될 때만 별도 AI Node Pool을 검토한다.
+- 고정 Node 수를 Peak 기준으로 유지하지 않아도 된다.
+- HPA로 증가한 Pending Pod를 기준으로 Node를 생성할 수 있다.
+- 트래픽 감소 후 저활용 Node를 통합해 비용을 줄일 수 있다.
+- Auto Mode 전용 NodeClass와 관리형 인프라 구성요소에 대한 의존을 피할 수 있다
 
-워크로드는 모두 On-Demand Node에서 실행한다.
+https://karpenter.sh/docs/concepts/nodepools/
 
-| Node Pool | 역할 | 구매 방식 |
+#### iii. Node 구성
+
+초기에는 다음 두 영역만 운영한다.
+
+| Node 영역 | 공급 방식 | 용도 | 용량 방식 |
+| --- | --- | --- | --- |
+| `system` | Managed Node Group | Karpenter와 핵심 Controller | On-Demand |
+| `general-purpose` | Karpenter | 모든 애플리케이션과 플랫폼 워크로드 | On-Demand |
+
+```
+system Managed Node Group
+├─ 최소 2 Nodes
+├─ 2개 이상의 AZ
+├─ On-Demand
+└─ Karpenter Controller와 핵심 Add-on 배치
+
+general-purpose NodePool
+├─ Node 수 0개부터 자동 확장 가능
+├─ AMD64
+├─ C·M·R 계열
+├─ 5세대 이상
+├─ On-Demand
+└─ CPU·Memory 전체 공급 상한 설정
+```
+
+`system` Node는 개발·운영 환경 모두 최소 2개를 유지한다. Karpenter Controller와 핵심 Add-on이 한 Node 장애로 동시에 중단되지 않도록 서로 다른 Node에 분산한다.
+
+Karpenter가 관리하는 `general-purpose` Node 수는 고정하지 않는다.
+
+Karpenter `NodePool`에는 무제한으로 EC2를 생성하지 못하도록 CPU와 Memory 상한을 지정한다. 실제 값은 부하 테스트에서 결정한 Pod별 `requests`와 HPA `maxReplicas`를 기준으로 계산한다.
+
+#### iv. Pod 배치 정책
+
+동일 워크로드의 Pod는 최소 두 개 AZ에 분산한다.
+
+```yaml
+topologySpreadConstraints:
+  - maxSkew: 1
+    minDomains: 2
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: commerce-api
+
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: commerce-api
+```
+
+| 분산 단위 | 정책 | 이유 |
 | --- | --- | --- |
-| `system` | CoreDNS 등 클러스터 핵심 구성요소 | On-Demand |
-| `general-purpose` | LookDDak의 모든 애플리케이션 Pod | On-Demand |
+| AZ | `DoNotSchedule` | AZ 장애로 같은 워크로드가 모두 중단되는 것을 방지 |
+| Node | `ScheduleAnyway` | Node 분산은 우선하되 용량 부족으로 배포가 완전히 막히는 것은 방지 |
+| `maxSkew` | 1 | AZ·Node별 Pod 수 차이를 1 이하로 유지 |
+| `minDomains` | 2 | 최소 두 AZ를 분산 기준으로 사용 |
 
-#### iii. Pod 배치 정책
+Node 기준의 강제 Pod Anti-Affinity는 사용하지 않는다. Replica마다 별도 Node를 강제하면 Karpenter가 불필요한 Node를 추가로 생성할 수 있기 때문이다.
 
-| Kubernetes 기능 | 역할 |
-| --- | --- |
-| `nodeSelector` | 특정 label이 있는 Node에 Pod 배치 |
-| Node Affinity | 특정 Node를 필수 또는 우선 선택 |
-| Taint/Toleration | 허용된 Pod만 특정 Node에 배치 |
-| Pod Anti-Affinity | 같은 워크로드 Pod끼리 서로 다른 Node에 배치 |
-| Topology Spread Constraints | Pod를 Node와 AZ에 균등하게 분산 |
-| PriorityClass | 자원이 부족할 때 중요한 Pod를 우선 배치 |
-1. **기본 배치**
-    
-    
-    | 워크로드 | Node Pool | 용량 방식 |
-    | --- | --- | --- |
-    | Kubernetes 핵심 Add-on | `system` | On-Demand |
-    | 모든 LookDDak Deployment | `general-purpose` | On-Demand |
-    | `price-crawler` | `general-purpose` | On-Demand, 추후 Spot 검토 |
-    | Argo CD·관측 도구 | `general-purpose` | On-Demand |
-    
-    현재 애플리케이션 이미지와 AI 라이브러리는 AMD64 환경을 기준으로 검증됐으므로 Pod와 Node Pool은 `amd64`로 시작한다.
-    
+#### v. PriorityClass
 
-1. **동일 워크로드 Pod를 AZ에 분산**
-    
-    모든 Deployment는 최소 2개의 Pod를 사용하므로 두 Pod가 같은 Node나 AZ에 몰리지 않게 한다.
-    
-    ```yaml
-    topologySpreadConstraints:
-      - maxSkew: 1
-        minDomains: 2
-        topologyKey: topology.kubernetes.io/zone
-        whenUnsatisfiable: DoNotSchedule
-        labelSelector:
-          matchLabels:
-            app.kubernetes.io/name: commerce-api
-    
-      - maxSkew: 1
-        topologyKey: kubernetes.io/hostname
-        whenUnsatisfiable: ScheduleAnyway
-        labelSelector:
-          matchLabels:
-            app.kubernetes.io/name: commerce-api
-    ```
-    
-    | 분산 단위 | 정책 | 이유 |
-    | --- | --- | --- |
-    | AZ | `DoNotSchedule` | 두 Pod가 같은 AZ에 몰려 AZ 장애로 동시에 중단되는 것을 방지 |
-    | Node | `ScheduleAnyway` | 서로 다른 Node를 우선하되 일시적인 용량 부족으로 전체 배포가 막히는 것은 방지 |
-    | `maxSkew` | 1 | AZ·Node별 동일 워크로드 Pod 수 차이를 1 이내로 유지 |
-    | `minDomains` | 2 | 최소 두 AZ를 분산 기준으로 사용 |
-    
-    *LookDDak은 HPA에 따라 동일 워크로드의 replica가 2개 이상으로 증가하므로, 같은 Pod의 배치를 절대적으로 분리하는 Pod Anti-Affinity보다 AZ·Node별 Pod 수를 균등하게 조정할 수 있는 Topology Spread Constraints를 사용한다. 
-    
-    Node 기준 Anti-Affinity까지 동시에 적용할 경우 같은 워크로드의 Pod는 반드시 서로 다른 Node에서 실행돼야 하므로 현재 트래픽 구조에 따라 Node 수를 과도하게 늘릴 위험성이 존재한다.
-    
+자원이 부족하거나 새 Node가 생성되는 동안 사용자 요청 처리 Pod를 우선한다.
 
-1. **PriorityClass**
-    
-    Node 확장이 완료되기 전 자원이 부족한 순간에는 사용자 요청을 처리하는 Pod를 Worker와 Batch보다 우선한다.
-    
-    | PriorityClass | 적용 워크로드 | 상대 우선순위 |
-    | --- | --- | --- |
-    | `lookddak-online` | `web-bff`, 모든 API, `chat-ai`, `vton-orchestrator`, `body-image-validator` | 높음 |
-    | `lookddak-worker` | `fitting-worker` | 중간 |
-    | `lookddak-batch` | `price-crawler` | 낮음 |
-    
-    Crawler는 중단 후 다시 실행할 수 있고, `fitting-worker`는 SQS가 작업을 보존한다. 반면 API Pod가 실행되지 않으면 사용자 요청이 즉시 실패하므로 API와 실시간 처리 워크로드에 더 높은 우선순위를 부여한다.
-    
-    https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
-    
+| PriorityClass | 워크로드 | 우선순위 |
+| --- | --- | --- |
+| `lookddak-online` | BFF, API, Envoy, 실시간 처리 | 높음 |
+| `lookddak-worker` | `fitting-worker` | 중간 |
+| `lookddak-batch` | `price-crawler` | 낮음 |
 
-#### iv. PDB 및 Node 교체
-
-*PDB: `PodDisruptionBudget`의 약자로, Node 점검·교체·축소처럼 Kubernetes가 계획적으로 Pod를 이동시킬 때, 동시에 중단할 수 있는 Pod 수를 제한하는 정책
-
-EKS Auto Mode의 Node 교체·축소 과정에서 동일 워크로드의 Pod가 동시에 중단되지 않도록, 각 Deployment에 PDB를 추가한다.
-
-```yaml
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-spec:
-  minAvailable: 1
-```
-
-Auto Mode가 Node를 통합하거나 교체할 때 동시에 두 Pod를 종료하지 않도록 하기 위해서 1로 지정한다.
-
-#### v. 최종 Node 및 Scheduling 설계
-
-| 구분 | 결정 |
-| --- | --- |
-| Node 공급 | EKS Auto Mode |
-| Node 수 | 고정하지 않고 Pod requests에 따라 자동 증감 |
-| 기본 Node Pool | `system`, `general-purpose` |
-| AI 전용 Pool | 초기에는 만들지 않음 |
-| GPU Node | 사용하지 않음 |
-| CPU 아키텍처 | AMD64 |
-| Prod 용량 방식 | On-Demand |
-| Spot | 안정성 검증 후 Batch·Worker부터 검토 |
-| 애플리케이션 배치 | 모두 `general-purpose` |
-| AZ 분산 | 최소 2개 AZ, `DoNotSchedule` |
-| Node 분산 | `ScheduleAnyway` |
-| Pod Anti-Affinity | 중복 적용하지 않음 |
-| Pod 우선순위 | Online → Worker → Batch |
-| Node Pool 최대 용량 | HPA `maxReplicas`와 비용 검증 후 설정 |
-
-```yaml
-결정해야 하는 항목
-├─ Pod 최소·최대 수
-├─ Pod별 CPU·Memory requests
-├─ 사용할 AZ
-├─ On-Demand·Spot 여부
-├─ AMD64·ARM64
-└─ NodePool이 공급할 수 있는 전체 자원 상한
-
-EKS Auto Mode가 결정
-├─ 필요한 Node 수
-├─ 적절한 EC2 인스턴스 크기
-├─ Node 생성 시점
-└─ 유휴 Node 제거 시점
-```
-
-최소 Node 수는 Pod의 `requests` 합계가 최소 Node 용량을 결정하며, 어떤 조합의 Node를 사용할지도 Auto Mode가 Pod의 request, AZ 분산 조건, 사용 가능한 EC2 용량 등을 보고 결정한다.
-
-현재 설계에서는 운영 Deployment를 최소 2 Pods로 두고 다음처럼 AZ 분산을 강제한다. 따라서 최소 2개 AZ에 Pod를 분산해야 하므로, 애플리케이션을 실행하는 Node도 결과적으로 최소 2개 AZ에 공급된다.
+Crawler는 다시 실행할 수 있고 `fitting-worker` 작업은 SQS에 보존된다. 반면 API와 Envoy가 실행되지 않으면 사용자 요청이 즉시 실패하므로 더 높은 우선순위를 부여한다.
 
 ### 3-8. 권한 및 Secret
 
@@ -1751,12 +1983,26 @@ lookddak-fitting
 ```yaml
 Deployment/Job
   → 전용 Kubernetes ServiceAccount
-  → EKS Pod Identity Association
-  → 전용 IAM Role
+  → OIDC Provider + Trust Policy + SA 어노테이션
   → 허용된 AWS 리소스만 접근
 ```
 
-*EKS Pod Identity Association — 특정 Kubernetes ServiceAccount를 특정 AWS IAM Role과 연결하는 AWS 측 설정
+## AWS: IRSA vs Pod Identity
+
+| 항목 | IRSA | Pod Identity |
+| --- | --- | --- |
+| 방식 | 표준 OIDC 페더레이션 (SA 토큰 → STS `AssumeRoleWithWebIdentity`) | 노드 Agent → EKS Auth API |
+| 설정 | OIDC Provider + Trust Policy + SA 어노테이션 | Role + Association |
+| 클러스터 고정 | Trust Policy에 OIDC 발급자가 들어가 **기본 고정** | `aws:SourceArn` 조건을 직접 추가해야 함 |
+| ABAC | Role 태그로 대체 | 세션 태그 자동 |
+| 감사 | Role 단위 | Pod 단위 |
+| 동작 환경 | EKS, **GKE, kubeadm**(OIDC 발급자 등록 시), Fargate | **EKS(EC2 노드)만** |
+
+#### **IRSA 선택**
+
+1. **이식성**: K8s SA 토큰의 OIDC 페더레이션은 표준 방식이다. GKE·kubeadm으로 옮겨도 OIDC 발급자만 AWS에 등록하면 S3·SQS 접근 방식이 그대로다. Pod Identity는 EKS Agent·API에 묶인다.
+2. **환경 격리**: 단일 AWS 계정에서 dev/prod를 나누는데, prod Role의 Trust Policy에 prod 클러스터 발급자가 박혀 있어 dev 클러스터는 구조적으로 쓸 수 없다.
+- 감수: 클러스터 × SA마다 Role이 생긴다.
 
 | 워크로드 | ServiceAccount | 필요한 AWS 권한 |
 | --- | --- | --- |
@@ -1905,7 +2151,19 @@ https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html
     | 유출 의심 Secret | 주기와 관계없이 즉시 교체 |
     
     *RDS Secret을 제외한 나머지는 담당 파트가 다 있으므로 자동 rotation을 적용시키지 않는다
-   
+    
+
+1. 감사
+    - `GetSecretValue`
+    - `PutSecretValue`
+    - `RotateSecret`
+    - `DeleteSecret`
+    - `AccessDenied`
+    - 비정상적인 대량 조회
+    
+    를 CloudTrail과 CloudWatch에서 감시한다. Secrets Manager API 호출은 CloudTrail 관리 이벤트로 기록된다.
+    
+    https://docs.aws.amazon.com/secretsmanager/latest/userguide/monitoring-cloudtrail.html
     
 
 1. GitOps 노출 방지
@@ -1919,7 +2177,7 @@ https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html
 
 ## 4. K8s 배포 전략
 
-<img width="2048" height="750" alt="image" src="https://github.com/user-attachments/assets/b656005f-366c-4607-b28c-32fc2c585a3c" />
+!image.png
 
 *GitOps — “Git이 배포 상태의 기준이 된다”
 
