@@ -20,6 +20,7 @@
   - [3-6. 워크로드 실행 표준](#3-6-워크로드-실행-표준)
   - [3-7. Node 및 Scheduling](#3-7-node-및-scheduling)
   - [3-8. 권한 및 Secret](#3-8-권한-및-secret)
+  - [3-9. FinOps 및 비용 최적화 — KEDA 기반 시간대별 Scale-to-Zero](#3-9-finops-및-비용-최적화--keda-기반-시간대별-scale-to-zero)
 
 - [4. K8s 배포 전략](#4-k8s-배포-전략)
   - [4-1. 기존 CI/CD와 GitOps 책임 분리](#4-1-기존-cicd와-gitops-책임-분리)
