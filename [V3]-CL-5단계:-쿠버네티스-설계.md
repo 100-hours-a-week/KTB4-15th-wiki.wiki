@@ -2175,6 +2175,130 @@ https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html
     - Secret이 발견된 커밋은 값을 지우는 것으로 끝내지 않고 즉시 Rotation한다.
     - 하나의 Secret에는 하나의 Source of Truth만 둔다.
 
+### 3-9. FinOps 및 비용 최적화 — **KEDA 기반 시간대별 Scale-to-Zero**
+
+#### i. 목적
+
+dev Cluster는 개발자가 사용하지 않는 시간에도 애플리케이션 Pod와 EC2 Node가 계속 실행되면 불필요한 비용이 발생한다.
+
+따라서 업무 외 시간에는 dev 애플리케이션 Pod를 0개로 줄이고, 비어 있는 Application Node를 Karpenter가 회수하도록 구성한다.
+
+```
+업무 시간
+Application Pod 실행
+→ Karpenter Node 실행
+
+업무 외 시간
+Application Pod 0개
+→ Karpenter가 빈 Node 종료
+→ EC2 비용 절감
+```
+
+Deployment·Service·Ingress 설정은 삭제하지 않으므로 다음 업무 시간에 자동으로 복구할 수 있다.
+
+#### ii. KEDA
+
+KEDA(Kubernetes Event-driven Autoscaling)는 시간이나 외부 이벤트를 기준으로 Kubernetes 워크로드의 Pod 수를 조절하는 오토스케일러다. 일반 HPA는 주로 CPU·메모리 사용량을 기준으로 Pod 수를 조절하지만, KEDA는 다음과 같은 기준을 추가로 사용할 수 있다.
+
+- Cron 시간표
+- SQS Queue 적체량
+- Kafka·RabbitMQ 메시지 수
+- Prometheus·CloudWatch Metric
+- CPU·메모리
+
+KEDA는 0개와 1개 사이의 확장을 직접 처리하고, 1개 이상에서의 확장은 내부적으로 생성한 HPA를 이용한다. [KEDA 동작 구조](https://keda.sh/docs/2.21/concepts/)
+
+#### iii. KEDA를 사용하는 이유
+
+1. 업무 외 시간에 Pod를 0개까지 줄일 수 있다
+    
+    KEDA Cron Scaler에 시작·종료 시간과 시간대를 설정하면 지정된 시간에 Deployment의 Replica를 변경할 수 있다.
+    
+    ```
+    평일 09:00~19:00
+    → 최소 Pod 1개
+    
+    그 외 시간
+    → Pod 0개
+    ```
+    
+    KEDA는 `minReplicaCount: 0`과 Cron 시간표를 조합하여 업무 외 시간에 Deployment를 0개까지 축소하는 방식을 공식적으로 지원한다. [KEDA Cron Scaler](https://keda.sh/docs/2.21/scalers/cron/)
+    
+
+1. **Git을 매일 변경할 필요가 없다**
+    
+    Argo CD는 Git에 선언된 상태를 Cluster에 반영하는 도구이며, 시간에 따라 Pod 수를 변경하는 기능은 제공하지 않는다. Argo CD의 Sync Window는 특정 시간에 배포를 허용하거나 차단하는 기능이다. [Argo CD Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
+    
+    Git에는 KEDA 시간표를 한 번만 저장한다.
+    
+    ```
+    Git
+    └─ KEDA ScaledObject
+       ├─ 시작 시간
+       ├─ 종료 시간
+       └─ 최소·최대 Pod 수
+    
+    Argo CD
+    → 시간표를 Cluster에 배포
+    
+    KEDA
+    → 매일 시간표에 따라 Replica 변경
+    ```
+    
+    매일 GitHub Actions가 Replica 값을 수정해 커밋할 필요가 없으므로 불필요한 Git 이력과 배포 지연을 피할 수 있다.
+    
+
+#### vi. 동작 흐름
+
+업무 종료 후에는 다음 순서로 축소된다.
+
+```
+19:00
+KEDA Cron 시간 종료
+→ Cooldown 대기
+→ Deployment Replica 1 → 0
+→ Kubernetes가 Pod 정상 종료
+→ Application Node가 비어 있음
+→ Karpenter가 EC2 Node 종료
+```
+
+KEDA Cron Scaler의 기본 Cooldown은 5분이므로 종료 시각 직후가 아니라 일정 시간 후 Pod가 0개로 축소된다.
+
+다음 업무 시간에는 반대로 동작한다.
+
+```
+09:00
+KEDA Cron 시간 시작
+→ Deployment Replica 0 → 1
+→ Pod 생성 시도
+→ 실행할 Node가 없으면 Pending
+→ Karpenter가 EC2 Node 생성
+→ 이미지 Pull·Readiness Probe
+→ 요청 처리 시작
+```
+
+Node 생성과 이미지 Pull 시간이 필요하므로 실제 사용 시각보다 10~20분 먼저 시작하도록 설정하고 dev에서 준비 시간을 측정한다.
+
+#### v. Node 배치
+
+KEDA와 Karpenter는 Application Node가 없어도 다음 날 Pod를 다시 실행할 수 있어야 한다. 따라서 항상 유지되는 System Managed Node Group에 배치한다.
+
+```yaml
+System Managed Node Group — 항상 유지
+├─ Argo CD
+├─ KEDA
+├─ Karpenter Controller
+├─ CoreDNS
+└─ 필수 Controller
+
+Karpenter Application Node — 야간 회수 가능
+├─ web-bff
+├─ 각 도메인 API
+├─ AI 워크로드
+└─ Worker
+```
+
+
 ## 4. K8s 배포 전략
 
 !image.png
