@@ -1827,26 +1827,26 @@ maxReplicas
 
 ### 3-7. Node 및 Scheduling
 
-> V3에서는 EKS Auto Mode 대신 **Managed Node Group과 Self-managed Karpenter를 함께 사용**한다. 고정된 소규모 Managed Node Group에는 Karpenter와 필수 시스템 구성요소를 배치하고, 애플리케이션 Node는 Karpenter가 Pod의 자원 요청에 따라 생성·제거한다. 이를 통해 Pod 기반 Node 확장과 비용 최적화를 유지한다.
-> 
+> V3에서는 **Managed Node Group과 Self-managed Karpenter를 함께 사용**한다. 고정된 Managed Node Group에는 Karpenter와 필수 시스템 구성요소를 배치하고, 애플리케이션 Node는 Karpenter가 Pending Pod의 자원 요구사항에 따라 생성·제거한다. 이를 통해 Pod 기반 Node 확장과 비용 최적화를 유지한다.
 
 #### i. Node 공급 방식
 
 | 비교 항목 | Managed Node Group + Cluster Autoscaler | Managed Node Group + Karpenter | EKS Auto Mode |
 | --- | --- | --- | --- |
-| Node 생성 방식 | 미리 만든 Node Group의 수를 조절 | Pending Pod에 맞는 EC2를 직접 선택 | Karpenter 기반으로 AWS가 EC2를 선택 |
-| 사전 Node Group 구성 | 필요 | 애플리케이션용은 불필요 | 불필요 |
-| 운영 책임 | Node Group과 Autoscaler를 직접 관리 | Karpenter 설치·업그레이드·IAM 관리 | AWS가 대부분 관리 |
-| 인스턴스 선택 | Node Group에 지정한 유형으로 제한 | 여러 인스턴스 중 Pod에 적합한 유형 선택 | AWS 관리 범위 내에서 자동 선택 |
-| Node 통합 | 제한적 | 유휴·저활용 Node 통합 가능 | AWS가 자동 수행 |
-| 이식성 | Cluster Autoscaler 자체는 여러 Cloud 지원 | `NodePool` 개념은 재사용 가능하지만 `EC2NodeClass`는 AWS 전용 | 가장 낮음 |
-| 추가 관리 비용 | 없음 | Auto Mode 관리 수수료 없음 | Auto Mode Node 관리 수수료 발생 |
-| 운영 난이도 | 중간 | 높음 | 가장 낮음 |
-| 현재 서비스 적합성 | 가능하지만 Node Group이 늘어날 수 있음 | **트래픽 변화와 종속성 완화의 균형이 가장 좋음** | 편리하지만 AWS 관리 영역이 넓음 |
+| Node 생성 방식 | 미리 만든 Node Group의 크기 조절 | Pending Pod에 맞는 EC2 선택 | Karpenter 기반으로 AWS가 EC2 선택 |
+| 인스턴스 선택 | Node Group에 지정한 유형으로 제한 | Pod 조건에 맞춰 여러 유형 중 선택 | NodePool 허용 범위에서 자동 선택 |
+| 확장 구성요소 운영 | Cluster Autoscaler 직접 관리 | Karpenter 직접 관리 | AWS가 관리 |
+| 로그·Metric 확인 | 직접 확인 가능 | 직접 확인 가능 | 관리 구성요소의 내부 가시성 제한 |
+| Node·CNI 제어 | 높음 | 가장 높음 | AWS가 제공하는 범위에서 설정 |
+| 별도 관리 수수료 | 없음 | 없음 | **Auto Mode Node 관리 수수료 발생** |
 
-Cluster Autoscaler는 여러 Cloud Provider를 지원하지만, 미리 생성된 Node Group 안에서만 Node를 늘리고 줄일 수 있다. 반면 Karpenter는 **Pod의 requests, AZ, 아키텍처, 용량 유형을 확인해 조건을 충족하는 Node를 직접 선택**한다.
+Cluster Autoscaler는 미리 생성한 Node Group의 크기를 조절한다. 반면 Karpenter는 Pending Pod의 CPU·Memory Requests, AZ, 아키텍처, Capacity Type 등의 조건을 확인하고 이를 만족하는 EC2를 선택한다.
 
-https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/
+- [Kubernetes Node Autoscaling](https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/)
+- [Karpenter Scheduling](https://karpenter.sh/docs/concepts/scheduling/)
+- [Karpenter NodePool](https://karpenter.sh/docs/concepts/nodepools/)
+
+EKS Auto Mode 역시 Karpenter 기반으로 동작하므로, **Node 확장 속도만으로 Self-managed Karpenter를 선택하지 않는다.** 두 방식의 핵심적인 차이는 확장 방식이 아니라 Karpenter와 Node·Network 설정을 누가 운영하고 관측하는지에 있다.
 
 | 항목 | Self-managed Karpenter | EKS Auto Mode |
 | --- | --- | --- |
@@ -1858,45 +1858,70 @@ https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/
 | 장애 대응 | 인프라 팀 | AWS 관리 |
 | 제어권 | 높음 | 상대적으로 낮음 |
 
+- [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html)
+- [Customize accelerated compute NodePools](https://docs.aws.amazon.com/eks/latest/userguide/ml-node-pools.html)
+
 #### ii. 최종 선택: Managed Node Group + Karpenter
 
-다음과 같은 혼합 구조를 사용한다.
+다음과 같이 Node 공급 책임을 분리한다.
 
-```yaml
-Managed Node Group
-└─ 항상 유지되는 시스템 Node
-   ├─ Karpenter Controller
-   ├─ CoreDNS
-   ├─ Metrics Server
-   └─ 기타 필수 Controller
+- Managed Node Group
+  - 항상 유지되는 시스템 Node
+  - Karpenter Controller
+  - CoreDNS
+  - Metrics Server
+  - 필수 Controller
+- Self-managed Karpenter
+  - 수요에 따라 생성되는 애플리케이션 Node
+  - `web-bff`
+  - 도메인별 API
+  - AI·Worker·Batch
+  - Envoy Proxy
+  - 관측 도구
 
-Karpenter
-└─ 필요할 때 생성되는 애플리케이션 Node
-   ├─ web-bff
-   ├─ 각 도메인 API
-   ├─ Worker·Batch
-   ├─ Envoy Proxy
-   └─ 관측 도구
-```
+Karpenter Controller를 Karpenter가 공급하는 Node에만 배치하면, 해당 Node가 없거나 장애가 발생했을 때 새로운 Node를 생성할 주체까지 사라질 수 있다. 따라서 Karpenter Controller와 핵심 구성요소는 최소 2개의 On-Demand Managed Node에서 실행한다.
 
-Karpenter Controller 자체를 Karpenter가 생성한 Node에만 배치하면 해당 Node가 없을 때 새로운 Node를 생성할 주체도 사라지는 순환 문제가 생긴다. 따라서 Karpenter Controller는 고정된 Managed Node Group에서 실행한다. 
+Managed Node Group은 EC2의 Cluster 등록, 업데이트, 종료 시 Pod Drain 등의 Node 수명주기를 EKS가 관리한다. 별도의 Managed Node Group 수수료는 없으며 EC2·EBS 등 실제 사용 자원에 대한 비용만 발생한다.
 
-https://docs.aws.amazon.com/eks/latest/best-practices/karpenter.html
+##### Self-managed Karpenter 선택 근거
 
-Managed Node Group은 EKS가 EC2 등록, 업데이트와 종료 시 Pod drain 등의 Node 수명주기를 관리한다. 별도의 Managed Node Group 이용료는 없으며 EC2와 EBS 등의 실제 AWS 자원 비용만 발생한다.
+LookDDak은 평균 96 RPS에서 Peak 672 RPS까지 약 7배의 트래픽 차이가 발생하며, 향후 874 RPS까지 트래픽이 늘어날 것이라고 예상한다.
 
-https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html
+Self-managed Karpenter는 다음 두 가지 이유로 선택한다.
 
-**Karpenter 선택 근거**
+1. **Node 확장 과정을 직접 계측하고 조정한다**
 
-LookDDak은 평균 96 RPS와 Peak 672 RPS의 차이가 크며, 이후 874 RPS까지 검증할 예정이다.  현재 서비스에서 Karpenter를 선택하는 이유는 다음과 같다.
+   V3에서는 Node가 자동으로 증가하는지만 확인하는 것이 아니라, HPA 확장부터 새 Pod가 실제 요청을 받을 수 있을 때까지의 전체 지연을 구간별로 측정한다.
 
-- 고정 Node 수를 Peak 기준으로 유지하지 않아도 된다.
-- HPA로 증가한 Pending Pod를 기준으로 Node를 생성할 수 있다.
-- 트래픽 감소 후 저활용 Node를 통합해 비용을 줄일 수 있다.
-- Auto Mode 전용 NodeClass와 관리형 인프라 구성요소에 대한 의존을 피할 수 있다
+   - HPA가 Replica를 증가시킨 시점
+   - Pod가 Pending 상태가 된 시점
+   - Karpenter가 Node 공급을 판단한 시점
+   - EC2 생성과 Cluster 등록 완료 시점
+   - CNI가 Pod IP를 준비한 시점
+   - 이미지 Pull과 Readiness 완료 시점
 
-https://karpenter.sh/docs/concepts/nodepools/
+   EKS Auto Mode에서도 Kubernetes Event와 AWS 관리 로그를 이용해 이러한 결과를 확인할 수 있다. 따라서 기본적인 부하 테스트만 수행한다면 Auto Mode로도 충분하다.
+
+   Self-managed Karpenter를 선택하는 이유는 결과 확인을 넘어, **Node 공급 과정의 설정과 관측 방식을 인프라 팀이 직접 제어**하기 위해서다. Self-managed Karpenter에서는 Controller가 Cluster 내부의 Pod로 실행되므로 다음 작업이 가능하다.
+
+   - Karpenter Controller 로그를 Loki·CloudWatch로 직접 수집
+   - Karpenter Prometheus Metric을 Grafana Dashboard와 연결
+   - Node 공급 요청 수와 실패 사유를 지표로 구성
+   - NodePool·EC2NodeClass 변경 전후 결과 비교
+   - EC2 용량 부족이나 Instance Type 제외 원인을 직접 분석
+
+   특히 LookDDak은 평균 96 RPS에서 Peak 672 RPS까지 트래픽이 증가하므로 단순 Node 생성 시간뿐 아니라, Pod IP 준비가 확장을 지연시키는지도 확인해야 한다.
+
+2. **Auto Mode 관리 수수료를 줄인다**
+
+   Self-managed Karpenter에는 별도의 Node 관리 수수료가 없다. 반면 EKS Auto Mode는 EC2 비용과 별도로 **Auto Mode가 관리하는 Node의 유형과 실행 시간에 따른 수수료가 발생**한다.
+
+   AWS의 공식 가격 예시에서는 월 EC2 비용 약 `$1,046.82`에 Auto Mode 비용 `$125.62`가 추가된다. 실제 비율은 사용하는 인스턴스 유형과 실행 시간에 따라 다시 계산해야 한다.
+
+   LookDDak은 최소 Replica와 Envoy Proxy 등으로 일정한 Node 용량을 계속 유지해야 하므로, 트래픽이 없는 시간에도 Auto Mode 관리 수수료가 발생한다. 따라서 Karpenter를 직접 운영할 수 있다는 전제에서는 해당 비용을 줄일 수 있다.
+
+- [Amazon EKS Pricing](https://aws.amazon.com/eks/pricing/)
+- [Karpenter Metrics](https://karpenter.sh/docs/reference/metrics/)
 
 #### iii. Node 구성
 
@@ -1907,7 +1932,7 @@ https://karpenter.sh/docs/concepts/nodepools/
 | `system` | Managed Node Group | Karpenter와 핵심 Controller | On-Demand |
 | `general-purpose` | Karpenter | 모든 애플리케이션과 플랫폼 워크로드 | On-Demand |
 
-```
+```text
 system Managed Node Group
 ├─ 최소 2 Nodes
 ├─ 2개 이상의 AZ
