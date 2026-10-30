@@ -1191,47 +1191,120 @@ Ingress·Gateway Controller가 **자동으로 해 주는 일(규칙 생성, 대�
 3. **장애 지점·타임아웃 이중화**
     - 요청이 LB를 두 번 거친다. SSE를 위해 ALB idle timeout과 NLB idle timeout을 둘 다 맞춰야 하고, 어느 쪽이 연결을 끊었는지 추적하기 어렵다.
 
-#### C. Ingress
 
-1. **어노테이션 과부하**: 스펙은 호스트·경로·TLS뿐. idle timeout(SSE), 헬스체크, draining, 인증서, WAF, 헤더 조건, 우선순위가 전부 문자열 어노테이션이라 검증되지 않는다.
-2. **이식성 부재**: 같은 의도를 Controller마다 다른 어노테이션으로 쓴다 (`alb.ingress.kubernetes.io/...` vs `nginx.ingress.kubernetes.io/...`). Controller를 바꾸면 재작성.
-3. **거버넌스 부재**: ALB 설정(인증서, WAF)과 경로가 한 리소스. RBAC로 필드 단위 권한을 나눌 수 없다.
-4. **Namespace 문제**:
-    - Ingress는 자기 NS의 Service만 참조 → NS마다 Ingress, ALB를 하나로 합치려면 `group.name` 어노테이션(AWS 전용).
-    - `group.name`은 문자열이라 아무 NS나 합류해 다른 도메인 경로를 가로챌 수 있다.
-    - 우선순위를 `group.order` 숫자로 사람이 관리 (`/*`가 앞서면 모든 API가 web-bff로).
-    - 그룹 내 Ingress 하나의 오류가 그룹 전체 반영을 멈출 수 있다.
+<h4>C. Ingress</h4>
 
-#### D. Gateway API
+구분 | Ingress
+-- | --
+리소스 | IngressClass, Ingress
+트래픽 정의 | 진입점(LB·리스너·인증서)과 라우팅 규칙을 하나의 객체에 작성
+기능 확장 | 표준 스펙이 호스트·경로·TLS뿐 → Annotation과 컨트롤러 전용 CRD에 의존
+구현체 | Ingress Controller
+책임 주체 | 인프라 팀과 개발 팀이 같은 객체를 함께 수정
 
-1. **경로 규칙이 K8s 안에 있다**
-    - 경로는 각 도메인 NS의 HTTPRoute로 선언한다. 도메인 팀이 자기 경로를 소유하고(R5), GitOps 배포 흐름에 함께 포함된다.
-    - 클러스터를 옮겨도 HTTPRoute는 그대로 쓰고, 앞단 LB만 교체한다(R6).
-2. **Pod 단위로 라우팅한다**
-    - Controller가 Service의 EndpointSlice를 보고 Pod로 직접 보낸다. readiness가 반영되어 종료 중인 Pod로 요청이 가지 않는다.
-    - 노드 포트·kube-proxy를 거치지 않아 불필요한 hop이 없고, 노드 증감에 따른 대상 등록 작업도 없다.
-3. **LB는 1개다**
-    - Gateway Controller 앞에 LB 1개만 둔다. 서비스가 늘어도 HTTPRoute만 추가하고 LB는 늘지 않는다.
-    - LB 계층이 하나라 SSE timeout을 맞출 지점이 단순하다.
-4. **라우팅 설정이 표준 필드다**
-    - 경로·헤더·쿼리 매칭, 리다이렉트, 리라이트, 가중치 분할이 스펙 필드라 검증되고, Controller를 바꿔도 HTTPRoute를 다시 쓰지 않는다.
-5. **역할별로 리소스가 나뉜다**
-    - LB 설정(리스너, 인증서)은 Gateway(`platform-system`, 인프라 팀), 경로는 HTTPRoute(도메인 NS, 도메인 팀).
-    - RBAC로 도메인 팀은 HTTPRoute만 수정하게 하면 LB 설정에 손댈 수 없다.
-6. **Namespace 간 연결이 표준이다** 
-    - 각 NS의 HTTPRoute가 `parentRefs`로 공용 Gateway에 붙는다. 벤더 어노테이션이 필요 없다.
-    - Gateway의 `allowedRoutes`로 연결 가능한 NS를 제한한다(허용되지 않은 NS의 Route는 거부).
-    - 우선순위는 스펙의 매칭 규칙(더 구체적인 경로 우선)으로 정해져 숫자 관리가 필요 없다.
-    - 잘못된 Route는 해당 Route의 `status`에만 표시되고 다른 도메인 경로에는 영향이 없다.
+
+<ol>
+<li><strong>소유권 경계가 모호하다</strong> (트래픽 정의 방식의 한계)
+<ul>
+<li>인증서, WAF, idle timeout 같은 LB 설정과 도메인 경로가 한 Ingress 안에 섞인다.</li>
+<li>RBAC는 리소스 단위라, 경로만 고치려는 도메인 팀도 LB 설정까지 바꿀 수 있다.</li>
+</ul>
+</li>
+<li><strong>구현체에 종속된다</strong> (기능 확장 방식의 한계)
+<ul>
+<li>SSE timeout, 헬스체크, draining, 헤더 조건, 우선순위가 전부 Controller 전용 Annotation이다 (<code>alb.ingress.kubernetes.io/...</code> vs <code>nginx.ingress.kubernetes.io/...</code>).</li>
+<li>문자열이라 검증되지 않고, Controller를 바꾸면 전부 다시 쓴다.</li>
+</ul>
+</li>
+<li><strong>설정 복잡도가 커진다</strong>
+<ul>
+<li>기능이 늘수록 Annotation이 늘어나, 실제 설정의 대부분이 표준 밖에 있게 된다.</li>
+</ul>
+</li>
+<li><strong>도메인별 Namespace 구조와 맞지 않는다</strong>
+<ul>
+<li>Ingress는 자기 NS의 Service만 참조 → NS마다 Ingress를 만들고, ALB 하나로 합치려면 <code>group.name</code> Annotation(AWS 전용)이 필요하다.</li>
+<li><code>group.name</code>은 문자열이라 아무 NS나 합류해 다른 도메인 경로를 가로챌 수 있다.</li>
+<li>우선순위를 <code>group.order</code> 숫자로 사람이 관리한다 (<code>/*</code>가 앞서면 모든 API가 web-bff로).</li>
+<li>그룹 내 Ingress 하나의 오류가 그룹 전체 반영을 멈출 수 있다.</li>
+</ul>
+</li>
+<li><strong>입구의 포트·프로토콜을 정의할 수 없다</strong> (확장성의 한계)
+<ul>
+<li>스펙에서 정할 수 있는 건 뒤쪽(대상 Service 포트)뿐이고, 받는 쪽 포트는 정할 수 없다. 8443 같은 별도 포트는 Annotation(예: ALB <code>listen-ports</code>)이 필요하다.</li>
+<li>규칙 종류가 <code>http:</code> 하나라 TCP·UDP는 표현할 수 없다 → Controller 전용 설정(<code>tcp-services</code> ConfigMap 등)이나 Service마다 LoadBalancer 타입으로 우회한다.</li>
+</ul>
+</li>
+</ol>
+
+<h4>D. Gateway API</h4>
+
+구분 | Gateway API
+-- | --
+리소스 | GatewayClass, Gateway, HTTPRoute (GRPCRoute, TCPRoute 등)
+트래픽 정의 | 진입점(Gateway)과 라우팅(Route)을 분리
+기능 확장 | 명세 안의 구조화된 필드 + Policy Attachment
+구현체 | Gateway Controller (Envoy Gateway, NGINX Gateway Fabric, Cilium 등)
+책임 주체 | 인프라 팀(Gateway)과 도메인 팀(Route)이 책임을 나눠 관리
+
+
+<ul>
+<li>RBAC로 도메인 팀은 HTTPRoute만 수정하게 하면 LB 설정에 손댈 수 없다.</li>
+</ul>
+</li>
+<li>
+<p><strong>확장이 표준 필드와 Policy Attachment로 이뤄진다</strong></p>
+<ul>
+<li>경로·호스트·헤더·Method·쿼리 매칭, 리다이렉트, 리라이트, timeout, 가중치 분할이 스펙 필드라 검증된다.</li>
+<li>표준 밖 설정은 정책 리소스가 <strong>바깥에서 Route를 가리켜(targetRefs)</strong> 붙는다. HTTPRoute 자체는 표준 그대로 남아, Controller를 바꿔도 다시 쓰지 않는다.</li>
+</ul>
+</li>
+<li>
+<p><strong>Namespace 간 연결이 표준이다</strong></p>
+<ul>
+<li>각 NS의 HTTPRoute가 <code>parentRefs</code>로 공용 Gateway에 붙는다. 벤더 Annotation이 필요 없다.</li>
+<li>Gateway의 <code>allowedRoutes</code>로 연결 가능한 NS를 제한한다 (허용되지 않은 NS의 Route는 Controller가 거부).</li>
+<li>우선순위는 스펙의 매칭 규칙(더 구체적인 경로 우선)으로 정해진다.</li>
+<li>잘못된 Route는 해당 Route의 <code>status</code>에만 표시되고 다른 도메인 경로에는 영향이 없다.</li>
+</ul>
+</li>
+<li>
+<p><strong>L7 이상으로 확장 가능하다</strong></p>
+<ul>
+<li>HTTPRoute 외에 GRPCRoute, TCPRoute, TLSRoute를 같은 Gateway 모델로 다룬다.</li>
+</ul>
+</li>
+<li>
+<p><strong>입구의 포트·프로토콜을 표준으로 정의한다</strong></p>
+
+리스너 protocol | 붙는 Route | 라우팅 기준
+-- | -- | --
+HTTP / HTTPS | HTTPRoute | 경로, 헤더, Method, 쿼리
+HTTP / HTTPS | GRPCRoute | gRPC 서비스·메서드
+TLS | TLSRoute | SNI(도메인), 복호화 없이 전달
+TCP / UDP | TCPRoute / UDPRoute | 포트(L4)
+
+
+<ul>
+<li>같은 Gateway(같은 프록시·LB)에서 HTTP와 TCP·gRPC를 같은 모델(리스너 + Route + allowedRoutes)로 관리한다.</li>
+<li>우리 서비스의 외부 트래픽은 현재 전부 HTTPS라 당장의 핵심 근거는 아니다. 다만 Webhook 입구 분리(별도 포트, fitting NS만 허용)를 표준으로 할 수 있고, 향후 gRPC·TCP 노출이 필요할 때 별도 LB나 Controller 전용 설정 없이 확장한다.</li>
+<li>TLSRoute·TCPRoute·UDPRoute는 실험 단계 채널에 있는 경우가 있어, 사용할 Controller·버전의 지원 여부를 확인한다.</li>
+</ul>
+</li>
+</ol>
+<!-- notionvc: add047e1-b027-4ab5-89dc-5f765176d2e2 -->
+
 
 #### 최종 결론
 
 **Gateway API를 사용한다.**
 
-- NodePort와 Service LoadBalancer는 URL을 보지 않는 L4 방식이라, 경로 분기를 K8s 밖에서 해야 한다. 이 경우 도메인 팀이 경로를 소유할 수 없고, 클러스터를 옮길 때 규칙을 다시 써야 한다.
-- Ingress는 경로 분기를 K8s 안으로 가져오지만, 대부분의 설정이 Controller 전용 어노테이션이다. LB 설정과 경로가 한 리소스에 섞여 있어, 도메인별 Namespace 구조에서 소유권을 통제할 수 없다.
-- Gateway API는 **LB 설정(Gateway, 인프라 팀)과 경로(HTTPRoute, 도메인 팀)를 표준 리소스로 분리**한다. 도메인별 Namespace를 권한 경계로 삼는 설계를 진입점까지 그대로 이어 간다.
-- 라우팅 규칙이 표준 필드로만 작성되므로, Controller나 클러스터(GKE, kubeadm)를 바꿔도 HTTPRoute는 그대로 유지된다.
+- 경로 분기와 SSE 요청 단위 제어가 필요해 **L7 계층이 필수**다. NodePort와 Service LoadBalancer는 L4라 L7 판단을 K8s 밖에서 해야 해서 제외한다.
+- Ingress와 Gateway API는 둘 다 L7이다. 차이는 **구조와 책임**이다.
+    - Ingress는 진입점과 라우팅을 한 객체에 두고, 표준 밖 기능을 Annotation으로 확장한다 → 소유권 경계가 모호하고 구현체에 종속된다.
+    - Gateway API는 **진입점(Gateway, 인프라 팀)과 라우팅(HTTPRoute, 도메인 팀)을 분리**하고, 표준 필드와 Policy Attachment로 확장한다.
+- 이 구조는 도메인별 Namespace를 권한 경계로 삼는 설계를 진입점까지 그대로 이어 주고, Controller나 클러스터(GKE, kubeadm)를 바꿔도 HTTPRoute를 유지하게 한다.
+
 
 #### ii. Gateway Controller
 
