@@ -1,5 +1,4 @@
 <h1>Redis 아키텍처 설계</h1>
----
 
 ## 1. Redis 사용 출처
 
@@ -9,7 +8,7 @@
 | **Pub/Sub** | Pub/Sub (`token`, `done`, `error`) | 접속 중인 서버 간 실시간 이벤트 중계 | 저장 안 함 |
 | **Sorted Set** | `ZINCRBY`, `ZREVRANGE` | 랭킹 점수·조회용 순위 | MySQL 원본(상품·찜·클릭)에서 파생 |
 | **Streams** | `XADD`, `XREADGROUP`, `XACK`, `XAUTOCLAIM` | AI 최종 결과의 MySQL 저장 작업 보관·재처리 | **처리 전까지 보관해야 하는 작업** |
-- 원본 데이터는 모두 MySQL. Redis는 **응답 경로(Snapshot·Pub/Sub)**, **조회 경로(Sorted Set)**, **저장 작업 경로(Streams)**를 맡는다
+- 원본 데이터는 모두 MySQL. Redis는 **응답 경로(Snapshot·Pub/Sub)**, **조회 경로(Sorted Set)**, 저장 작업 경로(Streams)를 맡는다
 - 네 용도 모두 **트래픽에 비례해 부하가 늘어난다** → Redis도 함께 늘어나야 한다
 - **Streams만 유실되면 안 되는 데이터**다
 
@@ -19,7 +18,7 @@
 
 ### 2-1. 비용
 
-같은 사양 기준 시간당 On-Demand 가격 (us-east-1 공개 가격, 서울은 도입 전 AWS 계산기로 재확인)
+같은 사양 기준 시간당 On-Demand 가격
 
 | 구분 | 사양 | 시간당 | 비율 |
 | --- | --- | --- | --- |
@@ -74,7 +73,7 @@ BE의 검증 항목은 대부분 **Redis 내부 지표**다. 이를 앱 지표�
 
 | 설정 | redis-cache (Cluster) | redis-stream (Sentinel) |
 | --- | --- | --- |
-| 영속화 | 없음 (재연결 복구·재계산 가능) | AOF(`appendfsync everysec`) + PV |
+| 영속화 | 없음 | AOF(`appendfsync everysec`) + PV |
 | `maxmemory-policy` | `volatile-lru` (TTL 있는 Snapshot부터, TTL 없는 랭킹은 유지) | `noeviction` (작업 키가 밀려나면 안 됨 → 쓰기 거부로 백프레셔) |
 | Pub/Sub | **Sharded Pub/Sub**(`SPUBLISH`/`SSUBSCRIBE`, Redis 7+). 일반 `PUBLISH`는 모든 노드로 퍼져 확장해도 처리량이 늘지 않는다 | 사용 안 함 |
 | 키 설계 | 같은 채팅의 Snapshot·채널은 해시태그 `{chatId}`로 같은 슬롯 | 제약 없음 (단일 마스터) |
@@ -87,8 +86,6 @@ BE의 검증 항목은 대부분 **Redis 내부 지표**다. 이를 앱 지표�
 - redis-stream이 단일 마스터 한계(쓰기·메모리)에 닿으면 그때 Cluster로 전환하거나 다른 인프라 아키텍처로 변경한다.(메세지 큐 등)
 
 ### 3-2. 구성
-
-**원칙:** 처음부터 크게 잡지 않는다. 최소 구성으로 시작하고, 지표가 기준을 넘으면 수평 확장으로 키운다. Pod 사양(`requests`)은 고정한다 (redis-stream의 쓰기·메모리만 예외로 수직).
 
 **초기 구성**
 
